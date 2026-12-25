@@ -399,7 +399,7 @@ function renderDetail(r){
   m.innerHTML=top+`
   <div class="row">
     <div class="vid">
-      <div class="tabs"><button class="${vkind==='overlay'?'on':''}" onclick="VKIND='overlay';VID_RESET=1;refresh()">Overlay (analysis)</button><button class="${vkind==='original'?'on':''}" onclick="VKIND='original';VID_RESET=1;refresh()">Original clip</button></div>
+      <div class="tabs"><button class="${vkind==='overlay'?'on':''}" onclick="VKIND='overlay';VID_RESET=1;refresh()">Overlay (analysis)</button><button class="${vkind==='original'?'on':''}" onclick="VKIND='original';VID_RESET=1;refresh()">Original clip</button><span style="flex:1"></span>${r.has_overlay?`<a href="/api/video?path=${enc(SEL)}&kind=overlay&download=true" download style="text-decoration:none"><button type="button">⬇ Download overlay</button></a>`:''}</div>
       <video controls autoplay data-src="${src}" data-off="${vkind==='overlay'?off:0}" src="${src}"></video>
       <div class="chips">${chips}</div>
       ${colorWarn}

@@ -296,10 +296,14 @@ def thumb(path: str):
 
 
 @app.get("/api/video")
-def video(path: str, kind: str = "overlay"):
-    f = Path(path) if kind == "original" else out_dir_for(path) / "overlay.mp4"
+def video(path: str, kind: str = "overlay", download: bool = False):
+    p = Path(path)
+    f = p if kind == "original" else out_dir_for(path) / "overlay.mp4"
     if not f.exists():
         raise HTTPException(404)
+    if download:
+        fname = f"{p.stem}_overlay.mp4" if kind == "overlay" else p.name
+        return FileResponse(f, media_type="video/mp4", filename=fname)
     return FileResponse(f, media_type="video/mp4")
 
 

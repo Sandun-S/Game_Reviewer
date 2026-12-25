@@ -32,7 +32,7 @@
   "enemy_highlight": {
     "_comment": "Pick to match in-game Enemy Highlight Color. Ranges are starting points; tune with tools/tune_hsv.py.",
     "active": "red",
-    "red":    [[0, 150, 120], [6, 255, 255], [174, 150, 120], [180, 255, 255]],
+    "red":    [[0, 170, 120], [5, 255, 255], [175, 170, 120], [180, 255, 255]],
     "purple": [[138, 120, 120], [158, 255, 255]],
     "yellow": [[24, 150, 150], [34, 255, 255]]
   }

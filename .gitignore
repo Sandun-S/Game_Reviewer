@@ -2,3 +2,4 @@
 out/
 __pycache__/
 *.pt
+config/ui_settings.json

@@ -32,8 +32,15 @@ def _playfield_mask(w: int, h: int) -> np.ndarray:
         m[y:y + rh, x:x + rw] = 0
     m[int(0.90 * h):, :] = 0                       # bottom HUD strip
     m[: int(0.10 * h), int(0.2 * w):int(0.8 * w)] = 0   # top team bars / timer
-    # first-person viewmodel (gun + hands): bottom-right wedge
-    pts = np.array([[int(0.56 * w), h], [int(0.58 * w), int(0.55 * h)], [int(0.80 * w), int(0.50 * h)], [w, int(0.55 * h)], [w, h]])
+    # first-person viewmodel (gun + hands + muzzle flash zone): bottom-right wedge
+    pts = np.array([
+        [int(0.52 * w), h],
+        [int(0.52 * w), int(0.60 * h)],
+        [int(0.58 * w), int(0.40 * h)],
+        [int(0.75 * w), int(0.40 * h)],
+        [w, int(0.48 * h)],
+        [w, h],
+    ])
     cv2.fillPoly(m, [pts], 0)
     return m
 
@@ -46,8 +53,9 @@ def detect(frame: np.ndarray, color: str | None = None, min_px: int = 25) -> lis
     key = (w, h)
     if key not in _PF_CACHE:
         _PF_CACHE[key] = _playfield_mask(w, h)
-    color = color or _CFG["enemy_highlight"]["active"]
-    ranges = _CFG["enemy_highlight"][color]
+    cfg = load_rois()
+    color = color or cfg["enemy_highlight"]["active"]
+    ranges = cfg["enemy_highlight"].get(color, cfg["enemy_highlight"]["red"])
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     m = np.zeros((h, w), np.uint8)
     for lo, hi in zip(ranges[::2], ranges[1::2]):

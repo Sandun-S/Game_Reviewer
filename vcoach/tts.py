@@ -18,9 +18,9 @@ def md_to_speech(md: str) -> str:
     return re.sub(r"\n{2,}", ".\n", t).strip()
 
 
-def speak(md: str, out: Path, voice: str = VOICE, speed: float = 1.05) -> Path:
-    r = requests.post(KOKORO, json={"model": "kokoro", "input": md_to_speech(md), "voice": voice,
-                                    "response_format": "mp3", "speed": speed}, timeout=300)
+def speak(md: str, out: Path, voice: str = VOICE, speed: float = 1.05, url: str = KOKORO) -> Path:
+    r = requests.post(url or KOKORO, json={"model": "kokoro", "input": md_to_speech(md), "voice": voice,
+                                           "response_format": "mp3", "speed": float(speed)}, timeout=300)
     r.raise_for_status()
     out.write_bytes(r.content)
     return out

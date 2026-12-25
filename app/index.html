@@ -5,16 +5,17 @@
 <title>Valorant Clip Coach</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#0f1419;--panel:#171e26;--panel2:#1e2731;--line:#2a3542;--txt:#e6edf3;--mut:#8b98a5;--red:#ff4655;--grn:#2ee6a6;--yel:#f5c542;--blu:#4ea1ff}
+:root{--bg:#0f1419;--panel:#171e26;--panel2:#1e2731;--line:#2a3542;--txt:#e6edf3;--mut:#8b98a5;--red:#ff4655;--grn:#2ee6a6;--yel:#f5c542;--blu:#4ea1ff;--pur:#b388ff}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.5 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--txt);height:100vh;display:flex;flex-direction:column}
-header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header{display:flex;gap:8px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
 header h1{font-size:16px;margin:0 8px 0 0;letter-spacing:.5px;cursor:pointer}
 header h1 b{color:var(--red)}
 input,select,button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit}
-input#folder{flex:1;min-width:220px}
+input#folder{flex:1;min-width:200px}
 button{cursor:pointer}button:hover{border-color:var(--blu)}
 button.primary{background:var(--red);border-color:var(--red);font-weight:600}
+button.on{border-color:var(--red);color:var(--red)}
 main{flex:1;overflow:auto;padding:16px 20px}
 
 /* Gallery */
@@ -26,7 +27,7 @@ main{flex:1;overflow:auto;padding:16px 20px}
 .gcard.sel{border-color:var(--red)}
 .gthumb{position:relative;aspect-ratio:16/9;background:#0a0d11;overflow:hidden}
 .gthumb img{width:100%;height:100%;object-fit:cover;display:block}
-.gbadge{position:absolute;top:6px;left:6px;display:flex;align-items:center;gap:5px;background:rgba(10,14,18,.8);padding:2px 7px;border-radius:99px;font-size:11px}
+.gbadge{position:absolute;top:6px;left:6px;display:flex;align-items:center;gap:5px;background:rgba(10,14,18,.82);padding:2px 7px;border-radius:99px;font-size:11px}
 .gtags{position:absolute;bottom:6px;right:6px;display:flex;gap:4px}
 .gmeta{padding:8px 10px;font-size:12px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
@@ -35,15 +36,15 @@ main{flex:1;overflow:auto;padding:16px 20px}
 .dot.ok{background:var(--grn)}.dot.half{background:var(--yel)}.dot.run{background:var(--blu);animation:p 1s infinite}.dot.err{background:var(--red)}
 @keyframes p{50%{opacity:.3}}
 .tag{font-size:11px;padding:1px 6px;border-radius:9px;font-weight:600}
-.tag.kill{background:#173d31;color:var(--grn)}.tag.death{background:#45191e;color:var(--red)}.tag.unknown{background:#333;color:#aaa}
+.tag.kill{background:#173d31;color:var(--grn)}.tag.death{background:#45191e;color:var(--red)}.tag.assist{background:#2d2147;color:var(--pur)}.tag.unknown{background:#333;color:#aaa}
 
-/* Detail View */
+/* Detail & Stats */
 .topbar{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .topbar .title{font-weight:600;color:var(--txt)}
 .row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
 .vid{flex:1 1 640px;max-width:960px}
 video{width:100%;border-radius:8px;background:#000;border:1px solid var(--line)}
-.tabs{display:flex;gap:6px;margin-bottom:6px}.tabs button.on{border-color:var(--red);color:var(--red)}
+.tabs{display:flex;gap:6px;margin-bottom:6px}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.chip{cursor:pointer}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin-bottom:14px}
 .stats{flex:0 0 290px;display:flex;flex-direction:column;gap:10px}
@@ -51,10 +52,33 @@ video{width:100%;border-radius:8px;background:#000;border:1px solid var(--line)}
 .coach h2,.coach h3{font-size:15px;margin:10px 0 4px}.coach p{margin:4px 0}.coach ul{margin:4px 0 4px 18px;padding:0}.coach code{background:var(--panel2);padding:0 4px;border-radius:4px;color:var(--yel)}
 .coachbar{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}.coachbar h3{margin:0;flex:1}
 .status{color:var(--blu)}.err{color:var(--red);white-space:pre-wrap}
-.kf{display:flex;gap:8px;overflow:auto}.kf img{height:110px;border-radius:6px;border:1px solid var(--line);cursor:zoom-in}
+.kf{display:flex;gap:8px;overflow:auto}.kf img{height:110px;border-radius:6px;border:1px solid var(--line);cursor:zoom-in;transition:border-color .12s}.kf img:hover{border-color:var(--blu)}
 .warn{font-size:12px;color:var(--yel);margin-top:6px}
 .empty{text-align:center;color:var(--mut);padding:60px 20px}
-.filter{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mut)}
+.filter{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mut);flex-wrap:wrap}
+
+/* KPI Grid for Stats */
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.kpi .lbl{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.5px}
+.kpi .val{font-size:22px;font-weight:700;margin-top:4px}
+
+/* Lightbox & Settings Modal */
+.modal{position:fixed;inset:0;background:rgba(5,8,12,.90);display:none;align-items:center;justify-content:center;z-index:100;flex-direction:column;gap:10px}
+.modal.open{display:flex}
+#lb img{max-width:92vw;max-height:82vh;border-radius:8px;border:1px solid var(--line);box-shadow:0 12px 48px rgba(0,0,0,.6)}
+#lb .lb-nav{position:fixed;top:50%;transform:translateY(-50%);background:rgba(23,30,38,.85);border:1px solid var(--line);color:var(--txt);font-size:24px;width:44px;height:60px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+#lb #lb-prev{left:18px}#lb #lb-next{right:18px}
+#lb #lb-cap{color:var(--mut);font-size:13px}
+#lb #lb-close{position:fixed;top:16px;right:20px;font-size:20px;padding:4px 12px}
+
+.sbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 24px;width:min(520px,92vw);max-height:90vh;overflow:auto}
+.sbox h2{margin:0 0 14px;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+.sgrid{display:grid;grid-template-columns:150px 1fr;gap:10px 12px;align-items:center}
+.sgrid label{font-size:13px;color:var(--mut)}
+.sgrid input,.sgrid select{width:100%}
+.sact{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.hint{grid-column:2;font-size:11px;color:var(--mut);margin-top:-6px}
 </style>
 </head>
 <body>
@@ -63,94 +87,220 @@ video{width:100%;border-radius:8px;background:#000;border:1px solid var(--line)}
   <input id="folder" placeholder="Clips folder (Outplayed VALORANT folder)">
   <button onclick="saveFolder()">Set folder</button>
   <select id="backend" onchange="saveBackend()" title="Coach backend">
-    <option value="local">Local AI (qwen3-vl:4b + qwen3:4b)</option>
-    <option value="ollama">Local text only (qwen3:4b)</option>
+    <option value="gemini">Gemini (Recommended — reads keyframes)</option>
     <option value="both">Hybrid: local VLM notes + Gemini</option>
-    <option value="gemini">Gemini (agy login required)</option>
+    <option value="local">Local AI offline (qwen3-vl:4b + qwen3:4b)</option>
+    <option value="ollama">Local text only (qwen3:4b)</option>
   </select>
+  <button id="nav-stats" onclick="showStats()">📊 Stats</button>
+  <button onclick="openSettings()">⚙ Settings</button>
   <button onclick="loadClips()" title="Refresh folder">↻</button>
 </header>
 <main id="main"></main>
+
+<!-- Keyframe Lightbox -->
+<div id="lb" class="modal" onclick="if(event.target===this)closeLB()">
+  <button id="lb-close" onclick="closeLB()">✕</button>
+  <button id="lb-prev" class="lb-nav" onclick="stepLB(-1)">‹</button>
+  <img id="lb-img" src="" alt="keyframe">
+  <button id="lb-next" class="lb-nav" onclick="stepLB(1)">›</button>
+  <div id="lb-cap"></div>
+</div>
+
+<!-- Settings Modal -->
+<div id="smod" class="modal" onclick="if(event.target===this)closeSettings()">
+  <div class="sbox">
+    <h2>⚙ Settings <button onclick="closeSettings()">✕</button></h2>
+    <div class="sgrid">
+      <label>Enemy Highlight</label>
+      <select id="s-color">
+        <option value="purple">Purple (Tritanopia — Recommended)</option>
+        <option value="yellow">Yellow (Deuteranopia)</option>
+        <option value="red">Red (Default — noisy)</option>
+      </select>
+      <div class="hint">Match your in-game Valorant Enemy Highlight Color.</div>
+
+      <label>Gemini Model</label>
+      <select id="s-model"></select>
+      <div class="hint">Used for Gemini & Hybrid coaching + Big-Picture review.</div>
+
+      <label>In-game Name</label>
+      <input id="s-ign" placeholder="Syntax">
+
+      <label>Current Rank</label>
+      <input id="s-rank" placeholder="Gold 2">
+
+      <label>Kokoro TTS URL</label>
+      <input id="s-tts-url" placeholder="http://localhost:8880/v1/audio/speech">
+
+      <label>Kokoro Voice</label>
+      <select id="s-voice">
+        <option value="af_heart">af_heart (Female, warm)</option>
+        <option value="af_bella">af_bella (Female, clear)</option>
+        <option value="am_michael">am_michael (Male, calm)</option>
+        <option value="am_adam">am_adam (Male, deep)</option>
+        <option value="bf_emma">bf_emma (British female)</option>
+        <option value="bm_george">bm_george (British male)</option>
+      </select>
+
+      <label>TTS Speed</label>
+      <input id="s-speed" type="number" step="0.05" min="0.7" max="1.5">
+    </div>
+    <div class="sact">
+      <button onclick="closeSettings()">Cancel</button>
+      <button class="primary" onclick="saveSettingsModal()">Save settings</button>
+    </div>
+  </div>
+</div>
+
 <script>
-let SEL=null, POLL=null, DATA=[], MODE='gallery', VKIND='overlay', VID_RESET=0, FILTER='all';
+let SEL=null, POLL=null, DATA=[], DATES={}, CUR_DATE=null, CUR_MATCH='all', CFG={}, MODE='gallery', VKIND='overlay', VID_RESET=0, FILTER='all', KFS=[], LBI=0;
 const $=s=>document.querySelector(s);
 const enc=encodeURIComponent;
 async function api(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error((await r.json().catch(()=>({detail:r.statusText}))).detail);return r.json()}
 
 async function init(){
-  const s=await api('/api/settings');
-  $('#folder').value=s.folder;
-  $('#backend').value=s.backend;
+  CFG=await api('/api/settings');
+  $('#folder').value=CFG.folder;
+  $('#backend').value=CFG.backend;
+  await loadDates();
   await loadClips();
   renderGallery();
 }
+
+async function loadDates(){
+  DATES=await api('/api/dates');
+  if(!CUR_DATE) CUR_DATE=DATES.default;
+}
+
 async function saveFolder(){
   try{
-    await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:$('#folder').value})});
-    await loadClips();
-    showGallery();
+    CFG=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:$('#folder').value})});
+    CUR_DATE=null; CUR_MATCH='all';
+    await loadDates(); await loadClips(); showGallery();
   }catch(e){alert(e.message)}
 }
 async function saveBackend(){
-  await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({backend:$('#backend').value})});
+  CFG=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({backend:$('#backend').value})});
   await loadClips();
-  if(MODE==='detail'&&SEL)openClip(SEL,false);
+  if(MODE==='detail'&&SEL)openClip(SEL);
+  else if(MODE==='stats')showStats();
   else renderGallery();
 }
 
+function openSettings(){
+  $('#s-color').value=CFG.enemy_color||'red';
+  $('#s-model').innerHTML=(CFG.agy_models||[]).map(([id,lbl])=>`<option value="${id}">${lbl}</option>`).join('');
+  $('#s-model').value=CFG.agy_model||'gemini-helium-low';
+  $('#s-ign').value=CFG.ign||'Syntax';
+  $('#s-rank').value=CFG.rank||'Gold 2';
+  $('#s-tts-url').value=CFG.tts_url||'http://localhost:8880/v1/audio/speech';
+  $('#s-voice').value=CFG.voice||'af_heart';
+  $('#s-speed').value=CFG.tts_speed||1.05;
+  $('#smod').classList.add('open');
+}
+function closeSettings(){$('#smod').classList.remove('open')}
+async function saveSettingsModal(){
+  try{
+    CFG=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      enemy_color:$('#s-color').value,
+      agy_model:$('#s-model').value,
+      ign:$('#s-ign').value,
+      rank:$('#s-rank').value,
+      tts_url:$('#s-tts-url').value,
+      voice:$('#s-voice').value,
+      tts_speed:parseFloat($('#s-speed').value)||1.05,
+    })});
+    closeSettings();
+    if(MODE==='detail'&&SEL)refresh();
+  }catch(e){alert(e.message)}
+}
+
 async function loadClips(){
-  DATA=await api('/api/clips');
+  DATA=await api('/api/clips?date='+enc(CUR_DATE||'all'));
   if(MODE==='gallery')renderGallery();
 }
 
+async function setDate(d){
+  CUR_DATE=d; CUR_MATCH='all';
+  await loadClips();
+}
+
 function showGallery(){
-  clearTimeout(POLL);
-  MODE='gallery';
+  clearTimeout(POLL); MODE='gallery';
+  $('#nav-stats').classList.remove('on');
   loadClips();
 }
 
 function renderGallery(){
   const m=$('#main');
-  if(!DATA.length){m.innerHTML='<div class="empty">No .mp4 clips found in this folder.</div>';return}
-  const fbar=`<div class="filter" style="margin-bottom:8px">
-    <span>Filter:</span>
-    ${[['all','All'],['kill','Kills'],['death','Deaths'],['done','Analyzed']].map(([k,l])=>`<button class="${FILTER===k?'primary':''}" style="padding:3px 10px" onclick="FILTER='${k}';renderGallery()">${l}</button>`).join('')}
-    <span style="margin-left:auto">● <span style="color:var(--grn)">ready</span> · <span style="color:var(--yel)">CV only</span> · grey new</span>
+  const dlist=DATES.dates||[];
+  const todayCount=(dlist.find(x=>x.date===DATES.today)||{}).count||0;
+  const yestCount=(dlist.find(x=>x.date===DATES.yesterday)||{}).count||0;
+  const dateOpts=dlist.map(x=>`<option value="${x.date}" ${CUR_DATE===x.date?'selected':''}>${x.date} (${x.count} clips)</option>`).join('');
+
+  const dbar=`<div class="filter" style="margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)">
+    <span>Date:</span>
+    <button class="${CUR_DATE===DATES.today?'primary':''}" style="padding:3px 10px" onclick="setDate('${DATES.today}')">Today (${todayCount})</button>
+    <button class="${CUR_DATE===DATES.yesterday?'primary':''}" style="padding:3px 10px" onclick="setDate('${DATES.yesterday}')">Yesterday (${yestCount})</button>
+    <select style="padding:3px 8px" onchange="setDate(this.value)">
+      ${dateOpts}
+      <option value="all" ${CUR_DATE==='all'?'selected':''}>All dates</option>
+    </select>
+    <span style="margin-left:12px">Event:</span>
+    ${[['all','All'],['kill','Kills'],['death','Deaths'],['assist','Assists'],['done','Analyzed']].map(([k,l])=>`<button class="${FILTER===k?'primary':''}" style="padding:3px 10px" onclick="FILTER='${k}';renderGallery()">${l}</button>`).join('')}
+    <span style="margin-left:auto">Highlight: <b>${CFG.enemy_color||'red'}</b> · Model: <b>${CFG.agy_model||'gemini-helium-low'}</b></span>
   </div>`;
-  const body=DATA.map(g=>{
+
+  const mbar=DATA.length>1?`<div class="filter" style="margin-bottom:10px">
+    <span>Match:</span>
+    <button class="${CUR_MATCH==='all'?'primary':''}" style="padding:3px 10px" onclick="CUR_MATCH='all';renderGallery()">All matches (${DATA.length})</button>
+    ${DATA.map(g=>`<button class="${CUR_MATCH===g.id?'primary':''}" style="padding:3px 10px" onclick="CUR_MATCH='${g.id}';renderGallery()">${g.label} (${g.clips.length})</button>`).join('')}
+  </div>`:'';
+
+  if(!DATA.length){
+    m.innerHTML=dbar+`<div class="empty">No clips found for <b>${CUR_DATE}</b>.${dlist.length?`<br><br><button class="primary" onclick="setDate('${dlist[0].date}')">Jump to latest (${dlist[0].date} · ${dlist[0].count} clips)</button>`:''}</div>`;
+    return;
+  }
+
+  const body=DATA.filter(g=>CUR_MATCH==='all'||g.id===CUR_MATCH).map(g=>{
     const items=g.clips.filter(c=>{
       if(FILTER==='kill')return (c.events||[]).includes('kill');
       if(FILTER==='death')return (c.events||[]).includes('death');
+      if(FILTER==='assist')return (c.events||[]).includes('assist');
       if(FILTER==='done')return c.analyzed;
       return true;
     });
     if(!items.length)return '';
-    return `<div class="day-hdr"><span>${g.day.replace('VALORANT_','')}</span><span>${items.length} clips</span></div>
+    const hdr=CUR_DATE==='all'?`${g.date} · ${g.label}`:g.label;
+    return `<div class="day-hdr"><span>${hdr}</span><span>${items.length} clips</span></div>
     <div class="grid">`+items.map(c=>{
-      const st=c.job?.state==='running'?'run':c.job?.state==='error'?'err':c.coached?'ok':c.analyzed?'half':'';
+      const st=c.job?.state==='running'?'run':c.job?.state==='error'?'err':(c.coached&&c.has_overlay)?'ok':c.analyzed?'half':'';
       const lbl=st==='ok'?'Ready':st==='half'?'CV only':st==='run'?'Working…':st==='err'?'Error':'New';
       const tags=(c.events||[]).slice(0,4).map(k=>`<span class="tag ${k}">${k[0].toUpperCase()}</span>`).join('');
       const nm=c.name.replace('VALORANT ','');
-      return `<div class="gcard ${SEL===c.path?'sel':''}" data-p="${c.path.replace(/"/g,'&quot;')}" onclick="openClip(this.dataset.p,true)">
+      return `<div class="gcard ${SEL===c.path?'sel':''}" data-p="${c.path.replace(/"/g,'&quot;')}" onclick="openClip(this.dataset.p)">
         <div class="gthumb">
           <img loading="lazy" src="/api/thumb?path=${enc(c.path)}" alt="${nm}">
           <span class="gbadge"><span class="dot ${st}"></span>${lbl}</span>
           <div class="gtags">${tags}</div>
         </div>
-        <div class="gmeta" title="${nm}">${nm}</div>
+        <div class="gmeta" title="${nm}">${c.time||nm} <span style="color:var(--mut);font-size:11px">· ${nm.split('_').pop()}</span></div>
       </div>`;
     }).join('')+`</div>`;
   }).join('');
-  m.innerHTML=fbar+(body||'<div class="empty">No clips match this filter.</div>');
+  m.innerHTML=dbar+mbar+(body||'<div class="empty">No clips match this filter.</div>');
 }
 
-async function openClip(p,run){
+async function openClip(p){
   SEL=p; MODE='detail'; VID_RESET=1; VKIND='overlay';
-  if(run){try{await api('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p})})}catch(e){}}
+  $('#nav-stats').classList.remove('on');
   refresh();
 }
-async function rerun(){
-  await api('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:SEL,force:true})});
+async function startAnalyze(force=false){
+  const a=$('#tts'); if(a){a.pause();a.style.display='none';a.removeAttribute('src');}
+  await api('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:SEL,force})});
+  VID_RESET=1;
   refresh();
 }
 async function refresh(){
@@ -181,17 +331,47 @@ function fmt(v,u=''){
 function renderDetail(r){
   const m=$('#main'), tl=r.timeline, job=r.job;
   const clipName=SEL.split(/[\\/]/).pop().replace('.mp4','').replace('VALORANT ','');
-  const top=`<div class="topbar"><button onclick="showGallery()">← Gallery</button><span class="title">${clipName}</span><span style="flex:1"></span><button onclick="rerun()" title="Force re-analysis + new coaching">Re-run</button></div>`;
+  const isRunning=job?.state==='running';
+  const actionBtn=isRunning
+    ?`<button disabled>⏳ Working…</button>`
+    :(tl&&r.coached&&r.has_overlay
+      ?`<button onclick="startAnalyze(true)" title="Force re-analysis + new coaching">↻ Re-run</button>`
+      :`<button class="primary" onclick="startAnalyze(false)">⚡ Analyze & Coach</button>`);
+  const top=`<div class="topbar"><button onclick="showGallery()">← Gallery</button><span class="title">${clipName}</span><span style="flex:1"></span>${actionBtn}</div>`;
+
+  // Not analyzed yet: show original video immediately (no auto-analysis!)
   if(!tl){
-    m.innerHTML=top+`<div class="empty">${job?.state==='error'?`<div class="err">${job.msg}</div>`:`<div class="status">⏳ ${job?.msg||'Starting…'}</div><small>First run takes ~15–60 s (cached after).</small>`}</div>`;
+    const origSrc=`/api/video?path=${enc(SEL)}&kind=original`;
+    const existingVid=$('video');
+    if(!VID_RESET&&existingVid&&existingVid.dataset.src===origSrc&&$('#coachbody')){
+      $('#coachbody').innerHTML=isRunning?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:`<p>Previewing original clip. Click <b>⚡ Analyze & Coach</b> when you want CV overlay + AI coaching.</p>`;
+      return;
+    }
+    VID_RESET=0;
+    const msg=isRunning?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:`<p>Previewing original clip. Click <b>⚡ Analyze & Coach</b> to extract CV metrics, overlay video, and coaching.</p>`;
+    m.innerHTML=top+`
+    <div class="row">
+      <div class="vid">
+        <video controls autoplay data-src="${origSrc}" data-off="0" src="${origSrc}"></video>
+      </div>
+      <div class="stats">
+        <div class="card" style="margin:0">
+          <b>Not analyzed yet</b>
+          <div id="coachbody" style="margin-top:8px">${msg}</div>
+          ${isRunning?'':`<div style="margin-top:12px"><button class="primary" style="width:100%" onclick="startAnalyze(false)">⚡ Analyze & Coach</button></div>`}
+        </div>
+      </div>
+    </div>`;
     return;
   }
+
   const off=tl.overlay_span?.[0]||0;
-  const src=VKIND==='overlay'?`/api/video?path=${enc(SEL)}&kind=overlay`:`/api/video?path=${enc(SEL)}&kind=original`;
+  const vkind=r.has_overlay?VKIND:'original';
+  const src=vkind==='overlay'?`/api/video?path=${enc(SEL)}&kind=overlay`:`/api/video?path=${enc(SEL)}&kind=original`;
   const existingVid=$('video');
   const sameSrc=!VID_RESET&&existingVid&&existingVid.dataset.src===src;
   if(sameSrc&&$('#coachbody')){
-    $('#coachbody').innerHTML=r.coach?md(r.coach):(job?.state==='running'?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:'<i>No coaching for this backend yet — click Re-run.</i>');
+    $('#coachbody').innerHTML=r.coach?md(r.coach):(isRunning?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:'<i>No coaching for this backend yet — click ⚡ Analyze & Coach.</i>');
     if(r.coach&&!$('#ttsbtn')){
       const btn=document.createElement('button');
       btn.id='ttsbtn'; btn.className='primary'; btn.textContent='🔊 Listen (Kokoro)'; btn.onclick=playTTS;
@@ -201,20 +381,28 @@ function renderDetail(r){
   }
   VID_RESET=0;
   const chips=tl.events.map(e=>`<button class="chip tag ${e.kind}" onclick="seek(${e.t})">${e.kind} @ ${e.t.toFixed(2)}s</button>`).join('');
-  const eng=tl.engagements.map((e,i)=>`<div class="card" style="margin:0"><b>#${i+1} <span class="tag ${e.kind}">${e.kind}</span> @ ${e.t_event.toFixed(2)}s</b>
+  const eng=tl.engagements.map((e,i)=>{
+    const lay=e.peak_enemies_layout?` (L${e.peak_enemies_layout.left} C${e.peak_enemies_layout.center} R${e.peak_enemies_layout.right})`:'';
+    const rx=e.reaction_ms!=null?fmt(e.reaction_ms,' ms'):(e.ongoing_fight_audio?'mid-fight':'—');
+    return `<div class="card" style="margin:0"><b>#${i+1} <span class="tag ${e.kind}">${e.kind}</span> @ ${e.t_event.toFixed(2)}s${e.crossfire_detected?' <span class="tag death">CROSSFIRE</span>':''}</b>
     <div class="stat"><span>Enemy first seen</span><span>${fmt(e.enemy_first_seen,'s')}</span></div>
+    <div class="stat"><span>Max enemies</span><span>${fmt(e.max_enemies_visible)}${lay}</span></div>
     <div class="stat"><span>Crosshair off (x,y)</span><span>${fmt(e.crosshair_offset_deg_at_first_seen,'°')}</span></div>
-    <div class="stat"><span>Reaction</span><span>${fmt(e.reaction_ms,' ms')}</span></div>
+    <div class="stat"><span>Reaction</span><span>${rx}</span></div>
+    <div class="stat"><span>Move error (blue)</span><span>${e.moved_while_shooting?'Yes':'No'}</span></div>
     <div class="stat"><span>Shots (audio)</span><span>${fmt(e.shots_in_window)}</span></div>
-    <div class="stat"><span>Camera turn (yaw,pitch)</span><span>${fmt(e.camera_turn_deg_in_window,'°')}</span></div></div>`).join('');
-  const coachHtml=r.coach?md(r.coach):(job?.state==='running'?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:'<i>No coaching for this backend yet — click Re-run.</i>');
+    <div class="stat"><span>Camera turn (yaw,pitch)</span><span>${fmt(e.camera_turn_deg_in_window,'°')}</span></div></div>`;
+  }).join('');
+  KFS=tl.keyframes||[];
+  const coachHtml=r.coach?md(r.coach):(isRunning?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:'<i>No coaching for this backend yet — click ⚡ Analyze & Coach.</i>');
+  const colorWarn=(CFG.enemy_color||'red')==='red'?`<div class="warn">Enemy highlight is set to <b>red</b> (noisy). Switch to Purple in Valorant + ⚙ Settings for cleaner offsets.</div>`:'';
   m.innerHTML=top+`
   <div class="row">
     <div class="vid">
-      <div class="tabs"><button class="${VKIND==='overlay'?'on':''}" onclick="VKIND='overlay';VID_RESET=1;refresh()">Overlay (analysis)</button><button class="${VKIND==='original'?'on':''}" onclick="VKIND='original';VID_RESET=1;refresh()">Original clip</button></div>
-      <video controls autoplay data-src="${src}" data-off="${VKIND==='overlay'?off:0}" src="${src}"></video>
+      <div class="tabs"><button class="${vkind==='overlay'?'on':''}" onclick="VKIND='overlay';VID_RESET=1;refresh()">Overlay (analysis)</button><button class="${vkind==='original'?'on':''}" onclick="VKIND='original';VID_RESET=1;refresh()">Original clip</button></div>
+      <video controls autoplay data-src="${src}" data-off="${vkind==='overlay'?off:0}" src="${src}"></video>
       <div class="chips">${chips}</div>
-      <div class="warn">Enemy detection uses the in-game highlight colour (currently red → noisy). Switch to Purple for reliable offsets.</div>
+      ${colorWarn}
     </div>
     <div class="stats">${eng}</div>
   </div>
@@ -222,14 +410,71 @@ function renderDetail(r){
     <div class="coachbar"><h3>Coach · ${$('#backend').selectedOptions[0].text}</h3>${r.coach?'<button id="ttsbtn" class="primary" onclick="playTTS()">🔊 Listen (Kokoro)</button>':''}<audio id="tts" controls style="display:none;height:32px"></audio></div>
     <div id="coachbody">${coachHtml}</div>
   </div>
-  <div class="card"><b>Keyframes</b><div class="kf">${tl.keyframes.map(k=>`<img src="/api/keyframe?f=${enc(k)}" title="${k.split(/[\\/]/).pop()}" onclick="window.open(this.src)">`).join('')}</div></div>`;
+  <div class="card"><b>Keyframes</b> <small style="color:var(--mut)">(click to zoom · ← → keys · click outside to close)</small><div class="kf">${KFS.map((k,i)=>`<img src="/api/keyframe?f=${enc(k)}" title="${k.split(/[\\/]/).pop()}" onclick="openLB(${i})">`).join('')}</div></div>`;
 }
+
+/* Stats & Big-Picture Pattern */
+async function showStats(){
+  clearTimeout(POLL); MODE='stats';
+  $('#nav-stats').classList.add('on');
+  const d=await api('/api/stats');
+  if(MODE!=='stats')return;
+  const s=d.stats, job=d.job;
+  const repHtml=job?.state==='running'?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:d.report?md(d.report):'<i>Click "Generate Big-Picture Review" to find your repeating habits across all analyzed clips.</i>';
+  $('#main').innerHTML=`
+  <div class="topbar"><button onclick="showGallery()">← Gallery</button><span class="title">Session Stats & Big-Picture Patterns</span></div>
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">Analyzed Clips</div><div class="val">${s.analyzed_clips}</div></div>
+    <div class="kpi"><div class="lbl">Kills / Deaths / Assists</div><div class="val"><span style="color:var(--grn)">${s.kills}</span> / <span style="color:var(--red)">${s.deaths}</span> / <span style="color:var(--pur)">${s.assists}</span></div></div>
+    <div class="kpi"><div class="lbl">Move Error (Blue)</div><div class="val" style="color:${s.move_error_pct>30?'var(--red)':'var(--grn)'}">${s.move_error_pct}%</div></div>
+    <div class="kpi"><div class="lbl">Crossfire Fights</div><div class="val">${s.crossfire_pct}%</div></div>
+    <div class="kpi"><div class="lbl">Avg |Offset X|</div><div class="val">${fmt(s.avg_abs_offset_x_deg,'°')}</div></div>
+    <div class="kpi"><div class="lbl">Avg Offset Y</div><div class="val">${fmt(s.avg_offset_y_deg,'°')}</div></div>
+  </div>
+  <div class="card coach">
+    <div class="coachbar">
+      <h3>🧠 Big-Picture Pattern (${CFG.rank||'Gold 2'})</h3>
+      <button class="primary" onclick="genBigPicture()">Generate Big-Picture Review</button>
+      ${d.report?'<button onclick="playBigTTS()">🔊 Listen (Kokoro)</button>':''}
+      <audio id="bp-tts" controls style="display:none;height:32px"></audio>
+    </div>
+    <div>${repHtml}</div>
+  </div>`;
+  if(job?.state==='running') POLL=setTimeout(showStats,1500);
+}
+async function genBigPicture(){
+  await api('/api/big_picture',{method:'POST'});
+  showStats();
+}
+function playBigTTS(){
+  const a=$('#bp-tts'); a.style.display=''; a.src='/api/big_picture/tts?_='+Date.now();
+  a.onerror=async()=>{const r=await fetch(a.src);alert((await r.json()).detail)};
+  a.play();
+}
+
 function seek(t){const vd=$('video');vd.currentTime=Math.max(0,t-(+vd.dataset.off)-2);vd.play()}
 async function playTTS(){
   const a=$('#tts'); a.style.display=''; a.src='/api/tts?path='+enc(SEL)+'&_='+Date.now();
   a.onerror=async()=>{const r=await fetch(a.src);alert((await r.json()).detail)};
   a.play();
 }
+function openLB(i){
+  if(!KFS.length)return;
+  LBI=(i+KFS.length)%KFS.length;
+  const k=KFS[LBI];
+  $('#lb-img').src='/api/keyframe?f='+enc(k);
+  $('#lb-cap').textContent=`${LBI+1} / ${KFS.length} · ${k.split(/[\\/]/).pop()}`;
+  $('#lb').classList.add('open');
+}
+function stepLB(d){openLB(LBI+d)}
+function closeLB(){$('#lb').classList.remove('open')}
+document.addEventListener('keydown',e=>{
+  if($('#smod').classList.contains('open')&&e.key==='Escape')closeSettings();
+  if(!$('#lb').classList.contains('open'))return;
+  if(e.key==='Escape')closeLB();
+  if(e.key==='ArrowLeft')stepLB(-1);
+  if(e.key==='ArrowRight')stepLB(1);
+});
 init();
 </script>
 </body>

@@ -1,0 +1,34 @@
+services:
+  # NVIDIA GPU (recommended): docker compose -f docker-compose.kokoro.yml --profile gpu up -d
+  kokoro-tts:
+    image: ghcr.io/remsky/kokoro-fastapi-gpu:latest
+    container_name: valcoach-kokoro-tts
+    profiles: ["gpu"]
+    restart: unless-stopped
+    ports:
+      - "8880:8880"
+    environment:
+      - USE_GPU=true
+    volumes:
+      - kokoro_models:/app/api/src/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # CPU-only fallback: docker compose -f docker-compose.kokoro.yml --profile cpu up -d
+  kokoro-tts-cpu:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    container_name: valcoach-kokoro-tts-cpu
+    profiles: ["cpu"]
+    restart: unless-stopped
+    ports:
+      - "8880:8880"
+    volumes:
+      - kokoro_models:/app/api/src/models
+
+volumes:
+  kokoro_models:

@@ -359,10 +359,10 @@ function renderDetail(r){
   const clipName=SEL.split(/[\\/]/).pop().replace('.mp4','').replace('VALORANT ','');
   const isRunning=job?.state==='running';
   const actionBtn=isRunning
-    ?`<button disabled>⏳ Working…</button>`
+    ?`<button id="actbtn" disabled>⏳ Working…</button>`
     :(tl&&r.coached&&r.has_overlay
-      ?`<button onclick="startAnalyze(true)" title="Force re-analysis + new coaching">↻ Re-run</button>`
-      :`<button class="primary" onclick="startAnalyze(false)">⚡ Analyze & Coach</button>`);
+      ?`<button id="actbtn" onclick="startAnalyze(true)" title="Force re-analysis + new coaching">↻ Re-run</button>`
+      :`<button id="actbtn" class="primary" onclick="startAnalyze(false)">⚡ Analyze & Coach</button>`);
   const top=`<div class="topbar"><button onclick="showGallery()">← Gallery</button><span class="title">${clipName}</span><span style="flex:1"></span>${actionBtn}</div>`;
 
   // Not analyzed yet: show original video immediately (no auto-analysis!)
@@ -398,6 +398,8 @@ function renderDetail(r){
   const sameSrc=!VID_RESET&&existingVid&&existingVid.dataset.src===src;
   if(sameSrc&&$('#coachbody')){
     $('#coachbody').innerHTML=r.coach?md(r.coach):(isRunning?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:'<i>No coaching for this backend yet — click ⚡ Analyze & Coach.</i>');
+    if($('#tokbadge'))$('#tokbadge').innerHTML=fmtTok(r.coach_meta);
+    if($('#actbtn'))$('#actbtn').outerHTML=actionBtn;
     if(r.coach&&!$('#ttsbtn')){
       const btn=document.createElement('button');
       btn.id='ttsbtn'; btn.className='primary'; btn.textContent='🔊 Listen (Kokoro)'; btn.onclick=playTTS;
@@ -433,7 +435,7 @@ function renderDetail(r){
     <div class="stats">${eng}</div>
   </div>
   <div class="card coach" style="margin-top:14px">
-    <div class="coachbar"><h3>Coach · ${$('#backend').selectedOptions[0].text}</h3>${fmtTok(r.coach_meta)}${r.coach?'<button id="ttsbtn" class="primary" onclick="playTTS()">🔊 Listen (Kokoro)</button>':''}<audio id="tts" controls style="display:none;height:32px"></audio></div>
+    <div class="coachbar"><h3>Coach · ${$('#backend').selectedOptions[0].text}</h3><span id="tokbadge">${fmtTok(r.coach_meta)}</span>${r.coach?'<button id="ttsbtn" class="primary" onclick="playTTS()">🔊 Listen (Kokoro)</button>':''}<audio id="tts" controls style="display:none;height:32px"></audio></div>
     <div id="coachbody">${coachHtml}</div>
   </div>
   <div class="card"><b>Keyframes</b> <small style="color:var(--mut)">(click to zoom · ← → keys · click outside to close)</small><div class="kf">${KFS.map((k,i)=>`<img src="/api/keyframe?f=${enc(k)}" title="${k.split(/[\\/]/).pop()}" onclick="openLB(${i})">`).join('')}</div></div>`;

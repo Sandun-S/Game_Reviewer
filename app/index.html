@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Valorant Clip Coach</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0f1419;--panel:#171e26;--panel2:#1e2731;--line:#2a3542;--txt:#e6edf3;--mut:#8b98a5;--red:#ff4655;--grn:#2ee6a6;--yel:#f5c542;--blu:#4ea1ff}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--txt);height:100vh;display:flex;flex-direction:column}
+header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:16px;margin:0 8px 0 0;letter-spacing:.5px;cursor:pointer}
+header h1 b{color:var(--red)}
+input,select,button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit}
+input#folder{flex:1;min-width:220px}
+button{cursor:pointer}button:hover{border-color:var(--blu)}
+button.primary{background:var(--red);border-color:var(--red);font-weight:600}
+main{flex:1;overflow:auto;padding:16px 20px}
+
+/* Gallery */
+.day-hdr{display:flex;justify-content:space-between;align-items:center;margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+.day-hdr:first-child{margin-top:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.gcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;transition:transform .12s,border-color .12s}
+.gcard:hover{transform:translateY(-2px);border-color:var(--blu)}
+.gcard.sel{border-color:var(--red)}
+.gthumb{position:relative;aspect-ratio:16/9;background:#0a0d11;overflow:hidden}
+.gthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.gbadge{position:absolute;top:6px;left:6px;display:flex;align-items:center;gap:5px;background:rgba(10,14,18,.8);padding:2px 7px;border-radius:99px;font-size:11px}
+.gtags{position:absolute;bottom:6px;right:6px;display:flex;gap:4px}
+.gmeta{padding:8px 10px;font-size:12px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Dots & Tags */
+.dot{width:8px;height:8px;border-radius:50%;background:#4b5866;flex:none}
+.dot.ok{background:var(--grn)}.dot.half{background:var(--yel)}.dot.run{background:var(--blu);animation:p 1s infinite}.dot.err{background:var(--red)}
+@keyframes p{50%{opacity:.3}}
+.tag{font-size:11px;padding:1px 6px;border-radius:9px;font-weight:600}
+.tag.kill{background:#173d31;color:var(--grn)}.tag.death{background:#45191e;color:var(--red)}.tag.unknown{background:#333;color:#aaa}
+
+/* Detail View */
+.topbar{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.topbar .title{font-weight:600;color:var(--txt)}
+.row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.vid{flex:1 1 640px;max-width:960px}
+video{width:100%;border-radius:8px;background:#000;border:1px solid var(--line)}
+.tabs{display:flex;gap:6px;margin-bottom:6px}.tabs button.on{border-color:var(--red);color:var(--red)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.chip{cursor:pointer}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin-bottom:14px}
+.stats{flex:0 0 290px;display:flex;flex-direction:column;gap:10px}
+.stat{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);padding:3px 0}.stat span:last-child{font-weight:600}
+.coach h2,.coach h3{font-size:15px;margin:10px 0 4px}.coach p{margin:4px 0}.coach ul{margin:4px 0 4px 18px;padding:0}.coach code{background:var(--panel2);padding:0 4px;border-radius:4px;color:var(--yel)}
+.coachbar{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}.coachbar h3{margin:0;flex:1}
+.status{color:var(--blu)}.err{color:var(--red);white-space:pre-wrap}
+.kf{display:flex;gap:8px;overflow:auto}.kf img{height:110px;border-radius:6px;border:1px solid var(--line);cursor:zoom-in}
+.warn{font-size:12px;color:var(--yel);margin-top:6px}
+.empty{text-align:center;color:var(--mut);padding:60px 20px}
+.filter{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+  <h1 onclick="showGallery()">VAL<b>COACH</b></h1>
+  <input id="folder" placeholder="Clips folder (Outplayed VALORANT folder)">
+  <button onclick="saveFolder()">Set folder</button>
+  <select id="backend" onchange="saveBackend()" title="Coach backend">
+    <option value="local">Local AI (qwen3-vl:4b + qwen3:4b)</option>
+    <option value="ollama">Local text only (qwen3:4b)</option>
+    <option value="both">Hybrid: local VLM notes + Gemini</option>
+    <option value="gemini">Gemini (agy login required)</option>
+  </select>
+  <button onclick="loadClips()" title="Refresh folder">↻</button>
+</header>
+<main id="main"></main>
+<script>
+let SEL=null, POLL=null, DATA=[], MODE='gallery', VKIND='overlay', VID_RESET=0, FILTER='all';
+const $=s=>document.querySelector(s);
+const enc=encodeURIComponent;
+async function api(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error((await r.json().catch(()=>({detail:r.statusText}))).detail);return r.json()}
+
+async function init(){
+  const s=await api('/api/settings');
+  $('#folder').value=s.folder;
+  $('#backend').value=s.backend;
+  await loadClips();
+  renderGallery();
+}
+async function saveFolder(){
+  try{
+    await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:$('#folder').value})});
+    await loadClips();
+    showGallery();
+  }catch(e){alert(e.message)}
+}
+async function saveBackend(){
+  await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({backend:$('#backend').value})});
+  await loadClips();
+  if(MODE==='detail'&&SEL)openClip(SEL,false);
+  else renderGallery();
+}
+
+async function loadClips(){
+  DATA=await api('/api/clips');
+  if(MODE==='gallery')renderGallery();
+}
+
+function showGallery(){
+  clearTimeout(POLL);
+  MODE='gallery';
+  loadClips();
+}
+
+function renderGallery(){
+  const m=$('#main');
+  if(!DATA.length){m.innerHTML='<div class="empty">No .mp4 clips found in this folder.</div>';return}
+  const fbar=`<div class="filter" style="margin-bottom:8px">
+    <span>Filter:</span>
+    ${[['all','All'],['kill','Kills'],['death','Deaths'],['done','Analyzed']].map(([k,l])=>`<button class="${FILTER===k?'primary':''}" style="padding:3px 10px" onclick="FILTER='${k}';renderGallery()">${l}</button>`).join('')}
+    <span style="margin-left:auto">● <span style="color:var(--grn)">ready</span> · <span style="color:var(--yel)">CV only</span> · grey new</span>
+  </div>`;
+  const body=DATA.map(g=>{
+    const items=g.clips.filter(c=>{
+      if(FILTER==='kill')return (c.events||[]).includes('kill');
+      if(FILTER==='death')return (c.events||[]).includes('death');
+      if(FILTER==='done')return c.analyzed;
+      return true;
+    });
+    if(!items.length)return '';
+    return `<div class="day-hdr"><span>${g.day.replace('VALORANT_','')}</span><span>${items.length} clips</span></div>
+    <div class="grid">`+items.map(c=>{
+      const st=c.job?.state==='running'?'run':c.job?.state==='error'?'err':c.coached?'ok':c.analyzed?'half':'';
+      const lbl=st==='ok'?'Ready':st==='half'?'CV only':st==='run'?'Working…':st==='err'?'Error':'New';
+      const tags=(c.events||[]).slice(0,4).map(k=>`<span class="tag ${k}">${k[0].toUpperCase()}</span>`).join('');
+      const nm=c.name.replace('VALORANT ','');
+      return `<div class="gcard ${SEL===c.path?'sel':''}" data-p="${c.path.replace(/"/g,'&quot;')}" onclick="openClip(this.dataset.p,true)">
+        <div class="gthumb">
+          <img loading="lazy" src="/api/thumb?path=${enc(c.path)}" alt="${nm}">
+          <span class="gbadge"><span class="dot ${st}"></span>${lbl}</span>
+          <div class="gtags">${tags}</div>
+        </div>
+        <div class="gmeta" title="${nm}">${nm}</div>
+      </div>`;
+    }).join('')+`</div>`;
+  }).join('');
+  m.innerHTML=fbar+(body||'<div class="empty">No clips match this filter.</div>');
+}
+
+async function openClip(p,run){
+  SEL=p; MODE='detail'; VID_RESET=1; VKIND='overlay';
+  if(run){try{await api('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p})})}catch(e){}}
+  refresh();
+}
+async function rerun(){
+  await api('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:SEL,force:true})});
+  refresh();
+}
+async function refresh(){
+  clearTimeout(POLL);
+  const p=SEL;
+  const r=await api('/api/result?path='+enc(p));
+  if(p!==SEL||MODE!=='detail')return;
+  renderDetail(r);
+  if(r.job?.state==='running') POLL=setTimeout(refresh,1500);
+}
+
+function md(s){
+  const esc=s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  return esc.split(/\n/).map(l=>{
+    l=l.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');
+    if(/^#{1,3} /.test(l))return `<h3>${l.replace(/^#+ /,'')}</h3>`;
+    if(/^\s*[\*-] /.test(l))return `<li>${l.replace(/^\s*[\*-] /,'')}</li>`;
+    return l.trim()?`<p>${l}</p>`:'';
+  }).join('').replace(/(<li>.*?<\/li>)+/g,m=>`<ul>${m}</ul>`);
+}
+function fmt(v,u=''){
+  if(v===null||v===undefined)return '—';
+  if(Array.isArray(v))return v.map(x=>(+x).toFixed(1)).join(', ')+u;
+  if(typeof v==='number')return (Number.isInteger(v)?v:v.toFixed(2))+u;
+  return v+u;
+}
+
+function renderDetail(r){
+  const m=$('#main'), tl=r.timeline, job=r.job;
+  const clipName=SEL.split(/[\\/]/).pop().replace('.mp4','').replace('VALORANT ','');
+  const top=`<div class="topbar"><button onclick="showGallery()">← Gallery</button><span class="title">${clipName}</span><span style="flex:1"></span><button onclick="rerun()" title="Force re-analysis + new coaching">Re-run</button></div>`;
+  if(!tl){
+    m.innerHTML=top+`<div class="empty">${job?.state==='error'?`<div class="err">${job.msg}</div>`:`<div class="status">⏳ ${job?.msg||'Starting…'}</div><small>First run takes ~15–60 s (cached after).</small>`}</div>`;
+    return;
+  }
+  const off=tl.overlay_span?.[0]||0;
+  const src=VKIND==='overlay'?`/api/video?path=${enc(SEL)}&kind=overlay`:`/api/video?path=${enc(SEL)}&kind=original`;
+  const existingVid=$('video');
+  const sameSrc=!VID_RESET&&existingVid&&existingVid.dataset.src===src;
+  if(sameSrc&&$('#coachbody')){
+    $('#coachbody').innerHTML=r.coach?md(r.coach):(job?.state==='running'?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:'<i>No coaching for this backend yet — click Re-run.</i>');
+    if(r.coach&&!$('#ttsbtn')){
+      const btn=document.createElement('button');
+      btn.id='ttsbtn'; btn.className='primary'; btn.textContent='🔊 Listen (Kokoro)'; btn.onclick=playTTS;
+      $('.coachbar').insertBefore(btn,$('#tts'));
+    }
+    return;
+  }
+  VID_RESET=0;
+  const chips=tl.events.map(e=>`<button class="chip tag ${e.kind}" onclick="seek(${e.t})">${e.kind} @ ${e.t.toFixed(2)}s</button>`).join('');
+  const eng=tl.engagements.map((e,i)=>`<div class="card" style="margin:0"><b>#${i+1} <span class="tag ${e.kind}">${e.kind}</span> @ ${e.t_event.toFixed(2)}s</b>
+    <div class="stat"><span>Enemy first seen</span><span>${fmt(e.enemy_first_seen,'s')}</span></div>
+    <div class="stat"><span>Crosshair off (x,y)</span><span>${fmt(e.crosshair_offset_deg_at_first_seen,'°')}</span></div>
+    <div class="stat"><span>Reaction</span><span>${fmt(e.reaction_ms,' ms')}</span></div>
+    <div class="stat"><span>Shots (audio)</span><span>${fmt(e.shots_in_window)}</span></div>
+    <div class="stat"><span>Camera turn (yaw,pitch)</span><span>${fmt(e.camera_turn_deg_in_window,'°')}</span></div></div>`).join('');
+  const coachHtml=r.coach?md(r.coach):(job?.state==='running'?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:'<i>No coaching for this backend yet — click Re-run.</i>');
+  m.innerHTML=top+`
+  <div class="row">
+    <div class="vid">
+      <div class="tabs"><button class="${VKIND==='overlay'?'on':''}" onclick="VKIND='overlay';VID_RESET=1;refresh()">Overlay (analysis)</button><button class="${VKIND==='original'?'on':''}" onclick="VKIND='original';VID_RESET=1;refresh()">Original clip</button></div>
+      <video controls autoplay data-src="${src}" data-off="${VKIND==='overlay'?off:0}" src="${src}"></video>
+      <div class="chips">${chips}</div>
+      <div class="warn">Enemy detection uses the in-game highlight colour (currently red → noisy). Switch to Purple for reliable offsets.</div>
+    </div>
+    <div class="stats">${eng}</div>
+  </div>
+  <div class="card coach" style="margin-top:14px">
+    <div class="coachbar"><h3>Coach · ${$('#backend').selectedOptions[0].text}</h3>${r.coach?'<button id="ttsbtn" class="primary" onclick="playTTS()">🔊 Listen (Kokoro)</button>':''}<audio id="tts" controls style="display:none;height:32px"></audio></div>
+    <div id="coachbody">${coachHtml}</div>
+  </div>
+  <div class="card"><b>Keyframes</b><div class="kf">${tl.keyframes.map(k=>`<img src="/api/keyframe?f=${enc(k)}" title="${k.split(/[\\/]/).pop()}" onclick="window.open(this.src)">`).join('')}</div></div>`;
+}
+function seek(t){const vd=$('video');vd.currentTime=Math.max(0,t-(+vd.dataset.off)-2);vd.play()}
+async function playTTS(){
+  const a=$('#tts'); a.style.display=''; a.src='/api/tts?path='+enc(SEL)+'&_='+Date.now();
+  a.onerror=async()=>{const r=await fetch(a.src);alert((await r.json()).detail)};
+  a.play();
+}
+init();
+</script>
+</body>
+</html>

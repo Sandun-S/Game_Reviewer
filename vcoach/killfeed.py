@@ -59,9 +59,9 @@ def own_rows(frame: np.ndarray) -> list[Row]:
         best = None
         for k in range(1, n):
             x, y, bw, bh, area = stats[k]
-            # Real own-row marker is a bright yellow frame + chevron (area ~240-310 at 720p)
-            # that spans almost the full height of the row. Rejects yellow agent hair (e.g. Miks ~76 px).
-            if area >= 150 * s * s and bh >= 0.72 * band.shape[0] and (best is None or area > best[1]):
+            # Real own-row marker is a bright yellow frame + chevron (area ~220-340 at 720p)
+            # that spans almost the full height of the row. Rejects yellow hair (~76 px) and tan walls (>550 px).
+            if 150 * s * s <= area <= 550 * s * s and bh >= 0.72 * band.shape[0] and (best is None or area > best[1]):
                 best = (k, area, cent[k][0])
         if best is None:
             continue
@@ -83,6 +83,8 @@ def own_rows(frame: np.ndarray) -> list[Row]:
         teal = _mask(inner, col["ally_teal"]).mean() / 255
         red = _mask(inner, col["enemy_red"]).mean() / 255
         if teal < 0.06 or red < 0.06:
+            continue
+        if best[2] < rx0 - 6 * s or best[2] > rx1 + 6 * s:
             continue
         if best[2] - rx0 < 0.18 * width:
             kind = "kill"

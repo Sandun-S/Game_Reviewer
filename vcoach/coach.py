@@ -68,7 +68,7 @@ def _ollama(
     fmt: str | None = None,
     num_ctx: int = 4096,
     keep_alive: str | int = "5m",
-) -> str:
+) -> tuple[str, dict]:
     payload = {
         "model": model,
         "prompt": prompt,
@@ -82,27 +82,87 @@ def _ollama(
         payload["format"] = fmt
     r = requests.post(OLLAMA, json=payload, timeout=600)
     r.raise_for_status()
-    return r.json()["response"]
+    d = r.json()
+    inp = int(d.get("prompt_eval_count") or 0)
+    outp = int(d.get("eval_count") or 0)
+    meta = {
+        "model": model,
+        "input_tokens": inp,
+        "output_tokens": outp,
+        "total_tokens": inp + outp,
+        "duration_s": round((d.get("total_duration") or 0) / 1e9, 1),
+    }
+    return d["response"], meta
 
 
-def _agy(prompt: str, model: str = AGY_MODEL, timeout: int = 300) -> str:
+def _agy(prompt: str, model: str = AGY_MODEL, timeout: int = 300) -> tuple[str, dict]:
     exe = shutil.which("agy")
     if not exe:
         raise RuntimeError("agy CLI not on PATH")
     out = subprocess.run(
-        [exe, "-p", prompt, "--model", model, "--mode", "plan", "--print-timeout", f"{timeout}s"],
+        [exe, "-p", prompt, "--model", model, "--mode", "plan", "--output-format", "json", "--print-timeout", f"{timeout}s"],
         capture_output=True, text=True, encoding="utf-8", timeout=timeout + 30,
     )
     if out.returncode != 0:
-        raise RuntimeError(out.stderr[-2000:])
-    return out.stdout.strip()
+        raise RuntimeError(out.stderr[-2000:] or out.stdout[-2000:])
+    raw = out.stdout.strip()
+    try:
+        # Handle any leading log line before the JSON object
+        jstart = raw.rfind("{")
+        d = json.loads(raw[jstart:] if jstart != -1 and not raw.startswith("{") else raw)
+        u = d.get("usage") or {}
+        meta = {
+            "model": model,
+            "input_tokens": int(u.get("input_tokens") or 0),
+            "output_tokens": int(u.get("output_tokens") or 0),
+            "thinking_tokens": int(u.get("thinking_tokens") or 0),
+            "cache_read_tokens": int(u.get("cache_read_tokens") or 0),
+            "total_tokens": int(u.get("total_tokens") or 0),
+            "duration_s": round(float(d.get("duration_seconds") or 0), 1),
+        }
+        return (d.get("response") or "").strip(), meta
+    except Exception:
+        return raw, {"model": model}
 
 
-def describe_scene_local(frames: list[Path]) -> str:
+def describe_scene_local(frames: list[Path]) -> tuple[str, dict]:
     q = ("Valorant first-person frames in time order. Answer JSON only: "
          '{"area":"map area guess","angle":"tight|wide|open","cover_near":true,"enemies_visible":0,'
          '"utility_seen":["smoke","flash",...],"action":"brief 1-sentence summary"}')
     return _ollama(LOCAL_VISION, q, frames[:3], fmt="json", num_ctx=2048, keep_alive=0)
+
+
+def coach_with_meta(
+    timeline: dict,
+    frames: list[Path],
+    backend: str = "gemini",
+    agy_model: str = AGY_MODEL,
+    ign: str = "Syntax",
+    rank: str = "Gold 2",
+) -> tuple[str, dict]:
+    tl = json.dumps(timeline, indent=1)
+    rub = _rubric(ign=ign, rank=rank)
+    if backend == "local":
+        try:
+            scene, m1 = describe_scene_local(frames)
+        except Exception as e:
+            scene, m1 = f"(local VLM unavailable: {e})", {}
+        txt, m2 = _ollama(LOCAL_TEXT, f"{rub}\n\nScene notes: {scene}\n\nTIMELINE:\n{tl}\n/no_think")
+        m2["total_tokens"] = m2.get("total_tokens", 0) + m1.get("total_tokens", 0)
+        m2["duration_s"] = round(m2.get("duration_s", 0) + m1.get("duration_s", 0), 1)
+        return txt, m2
+    if backend == "ollama":
+        return _ollama(LOCAL_TEXT, f"{rub}\n\nTIMELINE:\n{tl}\n/no_think")
+    if backend == "gemini":
+        files = "\n".join(str(Path(f).resolve()) for f in frames[:5])
+        return _agy(f"{rub}\n\nRead these keyframe images (time order) for scene context:\n{files}\n\nTIMELINE:\n{tl}", model=agy_model)
+    if backend == "both":
+        try:
+            scene, _ = describe_scene_local(frames)
+        except Exception as e:
+            scene = f"(local VLM unavailable: {e})"
+        return _agy(f"{rub}\n\nLocal VLM scene notes: {scene}\n\nTIMELINE:\n{tl}", model=agy_model)
+    raise ValueError(backend)
 
 
 def coach(
@@ -113,26 +173,8 @@ def coach(
     ign: str = "Syntax",
     rank: str = "Gold 2",
 ) -> str:
-    tl = json.dumps(timeline, indent=1)
-    rub = _rubric(ign=ign, rank=rank)
-    if backend == "local":
-        try:
-            scene = describe_scene_local(frames)
-        except Exception as e:
-            scene = f"(local VLM unavailable: {e})"
-        return _ollama(LOCAL_TEXT, f"{rub}\n\nScene notes: {scene}\n\nTIMELINE:\n{tl}\n/no_think")
-    if backend == "ollama":
-        return _ollama(LOCAL_TEXT, f"{rub}\n\nTIMELINE:\n{tl}\n/no_think")
-    if backend == "gemini":
-        files = "\n".join(str(Path(f).resolve()) for f in frames[:5])
-        return _agy(f"{rub}\n\nRead these keyframe images (time order) for scene context:\n{files}\n\nTIMELINE:\n{tl}", model=agy_model)
-    if backend == "both":
-        try:
-            scene = describe_scene_local(frames)
-        except Exception as e:
-            scene = f"(local VLM unavailable: {e})"
-        return _agy(f"{rub}\n\nLocal VLM scene notes: {scene}\n\nTIMELINE:\n{tl}", model=agy_model)
-    raise ValueError(backend)
+    txt, _ = coach_with_meta(timeline, frames, backend=backend, agy_model=agy_model, ign=ign, rank=rank)
+    return txt
 
 
 def coach_big_picture(
@@ -157,5 +199,7 @@ AGGREGATED STATS:
 RECENT CLIPS:
 {json.dumps(clip_notes[:25], indent=1)}"""
     if backend in ("gemini", "both"):
-        return _agy(prompt, model=agy_model)
-    return _ollama(LOCAL_TEXT, f"{prompt}\n/no_think")
+        txt, _ = _agy(prompt, model=agy_model)
+        return txt
+    txt, _ = _ollama(LOCAL_TEXT, f"{prompt}\n/no_think")
+    return txt

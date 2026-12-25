@@ -36,6 +36,21 @@ Offline-first AI coach for **Valorant** highlight clips recorded with **Overwolf
 
 ## Full Setup Guide (Windows)
 
+### Quick One-Click Install (Recommended)
+```powershell
+git clone https://github.com/Sandun-S/Game_Reviewer.git
+cd Game_Reviewer
+```
+Then double-click **`install.bat`**. It automatically:
+- Creates `.venv` and installs all dependencies from `requirements.txt`
+- Checks FFmpeg (offers to install via `winget`) and Antigravity CLI (`agy login`)
+- Runs a quick interactive onboarding (clips folder, IGN, rank, enemy highlight color, Gemini model, Kokoro TTS toggle) with **Gemini (`gemini-helium-low`)** as the default
+- Optionally launches ValCoach right away
+
+---
+
+### Manual Setup (Optional)
+
 ### 1. Prerequisites
 - **Python 3.11+** (tested on Python 3.13) — [python.org](https://www.python.org/downloads/)
 - **FFmpeg** (for audio extraction & browser-playable H.264 overlay muxing):
@@ -43,16 +58,12 @@ Offline-first AI coach for **Valorant** highlight clips recorded with **Overwolf
   winget install Gyan.FFmpeg
   ```
   *(If FFmpeg is installed in WSL instead of Windows, the app automatically falls back to `wsl ffmpeg`.)*
-- **Git** (optional, to clone the repo).
 
-### 2. Clone & Install Python Dependencies
+### 2. Install Python Dependencies
 ```powershell
-git clone https://github.com/Sandun-S/Game_Reviewer.git
-cd Game_Reviewer
-
 python -m venv .venv
 .\.venv\Scripts\python -m pip install --upgrade pip
-.\.venv\Scripts\python -m pip install opencv-python numpy scipy soundfile requests fastapi uvicorn
+.\.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
 ### 3. Set Up Gemini Coaching via Antigravity CLI (`agy`) — Recommended
@@ -135,7 +146,10 @@ Outputs are saved to `out/<clip_name>/`:
 ## Project Layout
 ```text
 Game_Reviewer/
-  start.bat / stop.bat     One-click start & stop for Windows
+  install.bat              One-click setup & interactive onboarding
+  start.bat / stop.bat     One-click start & stop (auto-manages Kokoro TTS)
+  requirements.txt         Python dependencies
+  docker-compose.kokoro.yml Standalone Kokoro TTS Docker (GPU/CPU)
   run.py                   CLI entry point
   app/
     server.py              FastAPI backend (gallery, thumbs, caching, TTS)

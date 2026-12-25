@@ -73,7 +73,7 @@ def _is_spectator_start(path: str) -> bool:
         return False
     hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
     red = cv2.inRange(hsv, np.array([165, 110, 120]), np.array([180, 255, 255])) | cv2.inRange(hsv, np.array([0, 110, 120]), np.array([8, 255, 255]))
-    return (red.mean() / 255) > 0.35
+    return bool((red.mean() / 255) > 0.35)
 
 
 def _engagement(path: str, ev_t: float, shots: list[float], w: int, h: int, color: str | None = None) -> tuple[dict, dict]:

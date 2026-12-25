@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from vcoach import tts
 from vcoach.analyze import analyze, out_dir_for
-from vcoach.coach import AVAILABLE_AGY_MODELS, coach, coach_big_picture
+from vcoach.coach import AVAILABLE_AGY_MODELS, coach_big_picture, coach_with_meta
 from vcoach.config import CLIPS_ROOT, CONFIG_DIR, OUT_DIR, ROOT
 
 SETTINGS = CONFIG_DIR / "ui_settings.json"
@@ -46,6 +46,8 @@ def settings() -> dict:
         "tts_url": tts.KOKORO,
         "voice": "af_heart",
         "tts_speed": 1.05,
+        "kokoro_enabled": True,
+        "kokoro_profile": "gpu",
     }
     if SETTINGS.exists():
         s.update(json.loads(SETTINGS.read_text()))
@@ -91,10 +93,11 @@ def _run(clip: Path, s: dict, force: bool):
             tl = json.loads(tlp.read_text())
         cp = o / f"coach_{backend}.md"
         mp3 = o / f"coach_{backend}.mp3"
+        metap = o / f"coach_{backend}.meta.json"
         if force or not cp.exists():
             JOBS[key] = {"state": "running", "msg": f"Coaching ({backend} · {s['agy_model']})…"}
             mp3.unlink(missing_ok=True)
-            txt = coach(
+            txt, meta = coach_with_meta(
                 tl,
                 [Path(p) for p in tl["keyframes"]][:5],
                 backend=backend,
@@ -103,6 +106,7 @@ def _run(clip: Path, s: dict, force: bool):
                 rank=s["rank"],
             )
             cp.write_text(txt, encoding="utf-8")
+            metap.write_text(json.dumps(meta, indent=1), encoding="utf-8")
         JOBS[key] = {"state": "done", "msg": ""}
     except Exception as e:
         traceback.print_exc()
@@ -119,6 +123,8 @@ class SettingsPatch(BaseModel):
     tts_url: str | None = None
     voice: str | None = None
     tts_speed: float | None = None
+    kokoro_enabled: bool | None = None
+    kokoro_profile: str | None = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -261,6 +267,9 @@ def result(path: str):
     cp = o / f"coach_{s['backend']}.md"
     if cp.exists():
         res["coach"] = cp.read_text(encoding="utf-8")
+    metap = o / f"coach_{s['backend']}.meta.json"
+    if metap.exists():
+        res["coach_meta"] = json.loads(metap.read_text())
     res["coach_other"] = sorted(p.stem.replace("coach_", "") for p in o.glob("coach_*.md")) if o.exists() else []
     res["has_tts"] = (o / f"coach_{s['backend']}.mp3").exists()
     return res

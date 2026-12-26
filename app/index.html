@@ -569,10 +569,19 @@ async function refreshMatch(){
 
   if(!th||isRun){
     const logs=(job?.log||[]).map(l=>`<div style="font-family:Consolas,monospace;font-size:12px;padding:2px 0;color:${l.includes('🔍')?'var(--blu)':l.includes('✍️')?'var(--yel)':l.includes('✓')?'var(--grn)':'var(--txt)'}">${l.replace(/</g,'&lt;')}</div>`).join('');
-    const logBox=logs?`<div class="card" style="max-width:720px;margin:16px auto 0;text-align:left;max-height:320px;overflow:auto">${logs}</div>`:'';
     const el=job?.started_at?Math.max(0,Math.floor(Date.now()/1000-job.started_at)):0;
     const elStr=job?.started_at?` · ${String(Math.floor(el/60)).padStart(2,'0')}:${String(el%60).padStart(2,'0')}`:'';
-    $('#main').innerHTML=top+`<div class="empty">${job?.state==='error'?`<div class="err">${job.msg}</div>${logBox}`:isRun?`<div class="status" style="font-size:15px">⏳ ${job?.msg||'Building Coach Theater…'}${elStr}</div><small style="color:var(--mut)">Live activity feed — showing CV sweeps, exact frames Gemini zooms into, and overlay renders:</small>${logBox}`:`<button class="primary" onclick="openMatch('${CUR_MATCH_OBJ.id}',true)">🎬 Analyze Full Match (${CUR_MATCH_OBJ.clips.length} clips)</button>`}</div>`;
+    const curLog=$('#th-log');
+    if(isRun && curLog && $('#th-stat')){
+      const atBottom=(curLog.scrollHeight-curLog.scrollTop-curLog.clientHeight)<40;
+      $('#th-stat').textContent=`⏳ ${job?.msg||'Building Coach Theater…'}${elStr}`;
+      curLog.innerHTML=logs;
+      if(atBottom) curLog.scrollTop=curLog.scrollHeight;
+    } else {
+      const logBox=logs?`<div id="th-log" class="card" style="max-width:720px;margin:16px auto 0;text-align:left;max-height:320px;overflow:auto">${logs}</div>`:'';
+      $('#main').innerHTML=top+`<div class="empty">${job?.state==='error'?`<div class="err">${job.msg}</div>${logBox}`:isRun?`<div id="th-stat" class="status" style="font-size:15px">⏳ ${job?.msg||'Building Coach Theater…'}${elStr}</div><small style="color:var(--mut)">Live activity feed — showing CV sweeps, exact frames Gemini zooms into, and overlay renders:</small>${logBox}`:`<button class="primary" onclick="openMatch('${CUR_MATCH_OBJ.id}',true)">🎬 Analyze Full Match (${CUR_MATCH_OBJ.clips.length} clips)</button>`}</div>`;
+      const b=$('#th-log'); if(b) b.scrollTop=b.scrollHeight;
+    }
     if(isRun) POLL=setTimeout(refreshMatch,1000);
     return;
   }

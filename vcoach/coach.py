@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -31,21 +32,57 @@ AVAILABLE_AGY_MODELS = [
 ]
 
 
+TAXONOMY = [
+    "peeking_into_multiple_enemies",
+    "dying_with_utility_out",
+    "overpeeking_with_man_advantage",
+    "untraded_solo_peek",
+    "no_info_dry_peek",
+    "moving_while_shooting",
+    "committed_spray_at_range",
+    "bad_crosshair_placement",
+    "bad_post_plant_positioning",
+    "good_play",
+]
+
+
 def _rubric(ign: str = "Syntax", rank: str = "Gold 2") -> str:
+    tags = ", ".join(TAXONOMY)
     return f"""You are an Immortal/Radiant Valorant coach reviewing a {rank} player (IGN: {ign}).
-Write short, natural, spoken-friendly coaching based on the CV timeline and keyframes/scene notes.
+The first image is a 2x2 pre-fight strip (t-4s, t-2s, t-1s, and a 2x upscaled MINIMAP so you can see teammate positions, trade potential, and rotations). The remaining images show first contact and the event/combat report.
 Valorant fundamentals you MUST respect:
-- Crosshair placement should ALWAYS be at HEAD LEVEL (never tell the player to aim low or keep crosshair low).
-- In `crosshair_offset_deg_at_first_seen` [x, y]: y < -1.5 means crosshair was TOO LOW (below head); y > +1.5 means too high; |y| <= 1.5 is good head-level height. |x| <= 3 is tight pre-aim; |x| > 5 means wide flick needed.
-- If `spectator_clip` is true, say briefly that this is a dead-spectator/assist clip and do not critique the spectated teammate's aim.
-- Only mention movement error if `moved_while_shooting` is true.
-- Only mention crossfire if `crossfire_detected` is true AND the keyframes agree.
-- Do NOT dump raw numbers, degree decimals, or threshold formulas. Speak like a real coach reviewing a VOD.
-Reply in short markdown (under 110 words total):
-**What happened** (1-2 sentences)
+- Crosshair placement should ALWAYS be at HEAD LEVEL (never tell the player to aim low).
+- In `crosshair_offset_deg_at_first_seen` [x, y]: y < -1.5 means crosshair was TOO LOW; y > +1.5 means too high; |y| <= 1.5 is good head-level height. |x| <= 3 is tight pre-aim; |x| > 5 means wide flick needed.
+- If `spectator_clip` is true, briefly note this is a dead-spectator/assist clip and do not critique the teammate's aim.
+- Only mention movement error if `moved_while_shooting` is true. Only mention crossfire if keyframes agree.
+- Do NOT dump raw numbers, degree decimals, or threshold formulas. Speak like a real coach.
+
+Reply in TWO parts:
+1. Short spoken-friendly markdown (under 110 words):
+**What happened** (1-2 sentences, include minimap/teammate context if relevant)
 **Good** (1-2 short bullets)
 **Fix** (max 3 short, concrete bullets)
-**Drill** (1 quick sentence)"""
+**Drill** (1 quick sentence)
+
+2. At the very end, append a compact ```json``` block for session tracking using ONLY tags from [{tags}]:
+```json
+{{"map":"...","agent":"...","round_context":"e.g. 2v1 post-plant","outcome":"kill|traded|untraded_death|assist","game_sense_tags":["..."],"one_line_lesson":"..."}}
+```"""
+
+
+def split_coach_and_tags(raw: str) -> tuple[str, dict | None]:
+    """Strip trailing ```json ... ``` telemetry block from coaching markdown so UI & Kokoro TTS stay clean."""
+    m = re.search(r"```json\s*(\{[\s\S]*?\})\s*```\s*$", raw.strip())
+    if not m:
+        return raw.strip(), None
+    clean = raw[: m.start()].strip()
+    try:
+        tags = json.loads(m.group(1))
+        if isinstance(tags.get("game_sense_tags"), list):
+            tags["game_sense_tags"] = [t for t in tags["game_sense_tags"] if t in TAXONOMY]
+    except Exception:
+        tags = None
+    return clean, tags
 
 
 def _shrink_image(p: Path, max_w: int = 896) -> str:
@@ -154,7 +191,7 @@ def coach_with_meta(
     if backend == "ollama":
         return _ollama(LOCAL_TEXT, f"{rub}\n\nTIMELINE:\n{tl}\n/no_think")
     if backend == "gemini":
-        files = "\n".join(str(Path(f).resolve()) for f in frames[:5])
+        files = "\n".join(str(Path(f).resolve()) for f in frames[:3])
         return _agy(f"{rub}\n\nRead these keyframe images (time order) for scene context:\n{files}\n\nTIMELINE:\n{tl}", model=agy_model)
     if backend == "both":
         try:
@@ -184,22 +221,21 @@ def coach_big_picture(
     agy_model: str = AGY_MODEL,
     ign: str = "Syntax",
     rank: str = "Gold 2",
-) -> str:
-    prompt = f"""You are an Immortal/Radiant Valorant coach reviewing a session/multi-clip report for a {rank} player (IGN: {ign}).
-Based on the aggregated stats and recent clip reviews below, write a punchy, spoken-friendly **Big-Picture Pattern** report to help them rank up.
-Format in clean markdown (under 180 words):
+) -> tuple[str, dict]:
+    prompt = f"""You are a Radiant-level Valorant Head Coach reviewing {stats.get('analyzed_clips', len(clip_notes))} clips (scope: {stats.get('scope', 'all')}) for a {rank} player (IGN: {ign}).
+Do NOT summarize individual clips. Analyze the structured telemetry tags, death-cause breakdown, agent/map splits, and recent-vs-older trend below to find RECURRING game-sense leaks.
+Keep it punchy and spoken-friendly (under 190 words):
 ### Big-Picture Pattern ({rank} → Next Rank)
-**Top Repeating Habits** (2-3 crisp bullets referencing real patterns from these clips)
-**What's Working** (1-2 bullets)
-**Next Session Focus** (1 main habit + 1 quick 5-minute warm-up drill)
+1. **The #1 Habit Costing You Rounds** (focus on `death_tag_counts` and `move_error_pct`, cite exact counts)
+2. **Macro & Agent/Map Pattern** (how they play man-advantages, utility timing, trade spacing, or specific agent/map leaks)
+3. **Trend Check** (briefly note if `trend` shows improvement or regression)
+4. **One Mental Rule for the Next 5 Games** (one concrete if/then rule + 1 quick 5-min warm-up drill)
 
-AGGREGATED STATS:
+AGGREGATED CV STATS, DEATH TAGS, AGENT/MAP SPLITS, TREND & RIOT MACRO PROFILE (if synced):
 {json.dumps(stats, indent=1)}
 
-RECENT CLIPS:
-{json.dumps(clip_notes[:25], indent=1)}"""
+STRUCTURED CLIP LOGS (Pass 1 telemetry):
+{json.dumps(clip_notes[:30], indent=1)}"""
     if backend in ("gemini", "both"):
-        txt, _ = _agy(prompt, model=agy_model)
-        return txt
-    txt, _ = _ollama(LOCAL_TEXT, f"{prompt}\n/no_think")
-    return txt
+        return _agy(prompt, model=agy_model)
+    return _ollama(LOCAL_TEXT, f"{prompt}\n/no_think")

@@ -57,6 +57,18 @@ video{width:100%;border-radius:8px;background:#000;border:1px solid var(--line)}
 .empty{text-align:center;color:var(--mut);padding:60px 20px}
 .filter{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mut);flex-wrap:wrap}
 
+/* Coach Theater Split-Screen */
+.theater{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.th-stage{flex:1 1 580px;position:sticky;top:12px}
+.th-stage video,.th-stage img{width:100%;border-radius:8px;background:#000;border:1px solid var(--line)}
+.th-list{flex:0 1 420px;display:flex;flex-direction:column;gap:8px;min-width:300px}
+.th-ch{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px;cursor:pointer;transition:border-color .12s,background .12s}
+.th-ch:hover{border-color:var(--blu)}
+.th-ch.active{border-color:var(--red);background:#1f2936;box-shadow:0 0 0 1px rgba(255,70,85,.35)}
+.th-ch .ch-t{font-weight:600;font-size:14px;display:flex;align-items:center;gap:6px}
+.th-ch .ch-n{font-size:13px;color:var(--txt);margin:6px 0 4px;line-height:1.45}
+.th-ch .ch-f{font-size:12px;color:var(--grn);margin-top:4px}
+
 /* KPI Grid for Stats */
 .kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:16px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
@@ -157,8 +169,29 @@ video{width:100%;border-radius:8px;background:#000;border:1px solid var(--line)}
         <option value="gpu">GPU (NVIDIA — ghcr.io/remsky/kokoro-fastapi-gpu)</option>
         <option value="cpu">CPU only</option>
       </select>
+
+      <label>Match Split Gap (min)</label>
+      <input id="s-gap" type="number" step="0.5" min="3" max="30">
+      <div class="hint">Fallback gap when Riot match history isn't synced (default 7 min).</div>
+
+      <label>Riot ID</label>
+      <input id="s-riot-id" placeholder="Syntax#main">
+
+      <label>Riot Region</label>
+      <select id="s-riot-reg">
+        <option value="ap">AP (Asia-Pacific / Singapore)</option>
+        <option value="na">NA (North America)</option>
+        <option value="eu">EU (Europe)</option>
+        <option value="kr">KR (Korea)</option>
+      </select>
+
+      <label>HenrikDev API Key</label>
+      <input id="s-hdev" type="password" placeholder="HDEV-...">
+      <div class="hint">Free key from api.henrikdev.xyz/dashboard — pulls rank, HS%, ACS & exact match headers.</div>
     </div>
     <div class="sact">
+      <button onclick="syncRiot(true)" title="Pull rank & recent matches from HenrikDev API">↻ Sync Riot</button>
+      <span style="flex:1"></span>
       <button onclick="closeSettings()">Cancel</button>
       <button class="primary" onclick="saveSettingsModal()">Save settings</button>
     </div>
@@ -211,6 +244,10 @@ function openSettings(){
   $('#s-speed').value=CFG.tts_speed||1.05;
   $('#s-kokoro-on').checked=CFG.kokoro_enabled!==false;
   $('#s-kokoro-prof').value=CFG.kokoro_profile||'gpu';
+  $('#s-gap').value=CFG.match_gap_min||7;
+  $('#s-riot-id').value=CFG.riot_id||'Syntax#main';
+  $('#s-riot-reg').value=CFG.riot_region||'ap';
+  $('#s-hdev').value=CFG.henrik_api_key||'';
   $('#smod').classList.add('open');
 }
 function closeSettings(){$('#smod').classList.remove('open')}
@@ -226,10 +263,31 @@ async function saveSettingsModal(){
       tts_speed:parseFloat($('#s-speed').value)||1.05,
       kokoro_enabled:$('#s-kokoro-on').checked,
       kokoro_profile:$('#s-kokoro-prof').value,
+      match_gap_min:parseFloat($('#s-gap').value)||7,
+      riot_id:$('#s-riot-id').value,
+      riot_region:$('#s-riot-reg').value,
+      henrik_api_key:$('#s-hdev').value,
     })});
     closeSettings();
-    if(MODE==='detail'&&SEL)refresh();
+    if(MODE==='gallery')loadClips();
+    else if(MODE==='stats')showStats();
+    else if(MODE==='detail'&&SEL)refresh();
   }catch(e){alert(e.message)}
+}
+async function syncRiot(fromModal=false){
+  try{
+    if(fromModal){
+      CFG=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        riot_id:$('#s-riot-id').value, riot_region:$('#s-riot-reg').value, henrik_api_key:$('#s-hdev').value
+      })});
+    }
+    const r=await api('/api/riot/sync',{method:'POST'});
+    CFG=await api('/api/settings');
+    if(fromModal)closeSettings();
+    if(MODE==='stats')showStats();
+    else if(MODE==='gallery')loadClips();
+    alert(`Synced ${r.riot?.profile?.riot_id||''}: ${r.riot?.profile?.rank||''} (${r.riot?.profile?.rr||0} RR) · ${r.riot?.matches_count||0} matches cached.`);
+  }catch(e){alert('Riot sync failed: '+e.message)}
 }
 
 async function loadClips(){
@@ -289,7 +347,12 @@ function renderGallery(){
     });
     if(!items.length)return '';
     const hdr=CUR_DATE==='all'?`${g.date} · ${g.label}`:g.label;
-    return `<div class="day-hdr"><span>${hdr}</span><span>${items.length} clips</span></div>
+    const mBtn=g.theater_job?.state==='running'
+      ?`<button disabled style="padding:3px 10px;font-size:12px">⏳ Building Coach Theater…</button>`
+      :g.has_theater
+        ?`<button class="on" style="padding:3px 10px;font-size:12px" onclick="openMatch('${g.id}',false)">🎬 Coach Theater</button>`
+        :`<button class="primary" style="padding:3px 10px;font-size:12px" onclick="openMatch('${g.id}',true)">🎬 Analyze Full Match (${g.clips.length})</button>`;
+    return `<div class="day-hdr"><span>${hdr}</span><span style="display:flex;align-items:center;gap:10px"><span>${items.length} clips</span>${mBtn}</span></div>
     <div class="grid">`+items.map(c=>{
       const st=c.job?.state==='running'?'run':c.job?.state==='error'?'err':(c.coached&&c.has_overlay)?'ok':c.analyzed?'half':'';
       const lbl=st==='ok'?'Ready':st==='half'?'CV only':st==='run'?'Working…':st==='err'?'Error':'New';
@@ -354,6 +417,16 @@ function fmtTok(m){
   if(m.duration_s)parts.push(`${m.duration_s}s`);
   return `<span style="font-size:11px;color:var(--mut);background:var(--panel2);padding:2px 8px;border-radius:99px" title="Model: ${m.model||''}">${parts.join(' · ')}</span>`;
 }
+function fmtTags(tg){
+  if(!tg)return '';
+  const bits=[];
+  if(tg.map||tg.agent)bits.push(`<span class="tag unknown">${[tg.map,tg.agent,tg.round_context].filter(Boolean).join(' · ')}</span>`);
+  for(const t of (tg.game_sense_tags||[])){
+    const cls=t==='good_play'?'kill':'death';
+    bits.push(`<span class="tag ${cls}">${t.replace(/_/g,' ')}</span>`);
+  }
+  return bits.length?`<div class="chips" style="margin:4px 0 8px">${bits.join('')}</div>`:'';
+}
 function renderDetail(r){
   const m=$('#main'), tl=r.timeline, job=r.job;
   const clipName=SEL.split(/[\\/]/).pop().replace('.mp4','').replace('VALORANT ','');
@@ -399,6 +472,7 @@ function renderDetail(r){
   if(sameSrc&&$('#coachbody')){
     $('#coachbody').innerHTML=r.coach?md(r.coach):(isRunning?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:'<i>No coaching for this backend yet — click ⚡ Analyze & Coach.</i>');
     if($('#tokbadge'))$('#tokbadge').innerHTML=fmtTok(r.coach_meta);
+    if($('#tagrow'))$('#tagrow').innerHTML=fmtTags(r.tags);
     if($('#actbtn'))$('#actbtn').outerHTML=actionBtn;
     if(r.coach&&!$('#ttsbtn')){
       const btn=document.createElement('button');
@@ -436,32 +510,226 @@ function renderDetail(r){
   </div>
   <div class="card coach" style="margin-top:14px">
     <div class="coachbar"><h3>Coach · ${$('#backend').selectedOptions[0].text}</h3><span id="tokbadge">${fmtTok(r.coach_meta)}</span>${r.coach?'<button id="ttsbtn" class="primary" onclick="playTTS()">🔊 Listen (Kokoro)</button>':''}<audio id="tts" controls style="display:none;height:32px"></audio></div>
+    <div id="tagrow">${fmtTags(r.tags)}</div>
     <div id="coachbody">${coachHtml}</div>
   </div>
   <div class="card"><b>Keyframes</b> <small style="color:var(--mut)">(click to zoom · ← → keys · click outside to close)</small><div class="kf">${KFS.map((k,i)=>`<img src="/api/keyframe?f=${enc(k)}" title="${k.split(/[\\/]/).pop()}" onclick="openLB(${i})">`).join('')}</div></div>`;
 }
 
+/* Full-Match Coach Theater (Synced VOD) */
+let CUR_MATCH_OBJ=null, TH_DATA=null, TH_IDX=-1, TH_PLAYING=false;
+
+function stopTheaterAudio(){
+  TH_PLAYING=false;
+  const a=$('#th-audio');
+  if(a){a.pause();a.onended=null;}
+}
+
+async function openMatch(mid, run){
+  clearTimeout(POLL); stopTheaterAudio();
+  const g=DATA.find(x=>x.id===mid);
+  if(g) CUR_MATCH_OBJ=g;
+  MODE='match';
+  $('#nav-stats').classList.remove('on');
+  if(run && CUR_MATCH_OBJ){
+    await api('/api/match/theater/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      match_id:CUR_MATCH_OBJ.id,
+      clip_paths:CUR_MATCH_OBJ.clips.map(c=>c.path),
+      riot_match:CUR_MATCH_OBJ.riot_match||null,
+      force:false,
+    })});
+  }
+  refreshMatch();
+}
+async function rerunMatch(){
+  if(!CUR_MATCH_OBJ)return;
+  stopTheaterAudio();
+  await api('/api/match/theater/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    match_id:CUR_MATCH_OBJ.id,
+    clip_paths:CUR_MATCH_OBJ.clips.map(c=>c.path),
+    riot_match:CUR_MATCH_OBJ.riot_match||null,
+    force:true,
+  })});
+  refreshMatch();
+}
+
+async function refreshMatch(){
+  clearTimeout(POLL);
+  if(!CUR_MATCH_OBJ||MODE!=='match')return;
+  const rTh=await api('/api/match/theater/result?match_id='+enc(CUR_MATCH_OBJ.id));
+  if(MODE!=='match')return;
+
+  const job=rTh.job, th=rTh.data, isRun=job?.state==='running';
+  const top=`<div class="topbar">
+    <button onclick="stopTheaterAudio();showGallery()">← Gallery</button>
+    <span class="title">🎬 Coach Theater · ${CUR_MATCH_OBJ.label}</span>
+    <span style="flex:1"></span>
+    ${isRun?'<button disabled>⏳ Building…</button>':'<button onclick="rerunMatch()">↻ Re-run Match</button>'}
+  </div>`;
+
+  if(!th||isRun){
+    $('#main').innerHTML=top+`<div class="empty">${job?.state==='error'?`<div class="err">${job.msg}</div>`:isRun?`<div class="status">⏳ ${job?.msg||'Building Coach Theater…'}</div><small>Runs local CV sweep across all clips, Gemini zooms into full-res keyframes on demand, renders key overlays, and builds your synced chapter script.</small>`:`<button class="primary" onclick="openMatch('${CUR_MATCH_OBJ.id}',true)">🎬 Analyze Full Match (${CUR_MATCH_OBJ.clips.length} clips)</button>`}</div>`;
+    if(isRun) POLL=setTimeout(refreshMatch,1500);
+    return;
+  }
+
+  TH_DATA=th;
+  const rm=th.riot_match, bd=rm?.breakdown;
+  const scoreKpi=rm?`<div class="kpi"><div class="lbl">${rm.map} · ${rm.agent}</div><div class="val" style="color:${rm.wl==='W'?'var(--grn)':'var(--red)'}">${rm.wl} ${rm.score}</div></div>
+    <div class="kpi"><div class="lbl">K/D/A · HS% · ACS</div><div class="val" style="font-size:17px">${rm.kills}/${rm.deaths}/${rm.assists} · ${rm.hs_pct}% · ${rm.acs}</div></div>`:'';
+  const atkDef=bd?`<div class="kpi"><div class="lbl">Attack / Defense</div><div class="val" style="font-size:15px">Atk ${bd.attack.rounds_won}-${bd.attack.rounds_lost} (${bd.attack.kills}/${bd.attack.deaths}) · Def ${bd.defense.rounds_won}-${bd.defense.rounds_lost} (${bd.defense.kills}/${bd.defense.deaths})</div></div>`:'';
+  const fbfd=bd?`<div class="kpi"><div class="lbl">First Blood / Death</div><div class="val"><span style="color:var(--grn)">${bd.fb}</span> / <span style="color:var(--red)">${bd.fd}</span></div></div>
+    <div class="kpi"><div class="lbl">Untraded Deaths</div><div class="val" style="color:${bd.untraded_pct>60?'var(--red)':'var(--grn)'}">${bd.untraded_pct}% (${bd.untraded_deaths})</div></div>`:'';
+
+  const segs=[
+    {type:'intro', idx:0, title:th.intro?.title||'Match Overview', narration:th.intro?.narration||'', fix:'', tag:'overview'},
+    ...(th.chapters||[]).map((c,i)=>({type:'chapter', idx:i+1, ...c})),
+    {type:'outro', idx:(th.chapters||[]).length+1, title:th.outro?.title||'Next Match Game Plan', narration:th.outro?.narration||'', fix:'', tag:'game_plan'},
+  ];
+  TH_DATA._segs=segs;
+  const listHtml=segs.map(s=>`<div class="th-ch" id="th-ch-${s.idx}" onclick="playTheaterSeg(${s.idx},false)">
+    <div class="ch-t">
+      <span>${s.type==='intro'?'🎙':s.type==='outro'?'🎯':`#${s.idx}`} ${s.title}</span>
+      ${s.half?`<span class="tag unknown">${s.half}</span>`:''}
+      ${s.tag&&s.type==='chapter'?`<span class="tag ${s.tag==='good_play'?'kill':'death'}">${s.tag.replace(/_/g,' ')}</span>`:''}
+    </div>
+    <div class="ch-n">${s.narration}</div>
+    ${s.fix?`<div class="ch-f">💡 ${s.fix}</div>`:''}
+  </div>`).join('');
+
+  $('#main').innerHTML=top+`
+  ${rm?`<div class="kpis">${scoreKpi}${atkDef}${fbfd}</div>`:''}
+  <div class="card" style="padding:10px 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <button class="primary" onclick="startTheaterSession()">▶ Play Full Coach Session (Synced Video + Kokoro)</button>
+    <button onclick="stopTheaterAudio()">⏹ Stop</button>
+    <audio id="th-audio" controls style="height:32px;flex:1;min-width:220px"></audio>
+    ${fmtTok(th.meta)}
+  </div>
+  <div class="theater">
+    <div class="th-stage">
+      <div id="th-media"></div>
+      <div id="th-caption" class="card" style="margin-top:10px">Click <b>▶ Play Full Coach Session</b> or any chapter on the right to start the synchronized VOD review.</div>
+    </div>
+    <div class="th-list">${listHtml}</div>
+  </div>`;
+  selectTheaterVisual(segs.length>1?1:0);
+}
+
+function selectTheaterVisual(idx){
+  if(!TH_DATA||!TH_DATA._segs)return;
+  const s=TH_DATA._segs[idx]; if(!s)return;
+  TH_IDX=idx;
+  document.querySelectorAll('.th-ch').forEach(el=>el.classList.toggle('active',el.id==='th-ch-'+idx));
+  const el=$('#th-ch-'+idx);
+  if(el) el.scrollIntoView({behavior:'smooth',block:'nearest'});
+  const box=$('#th-media'), cap=$('#th-caption');
+  if(s.type==='chapter'&&s.path){
+    const src=`/api/video?path=${enc(s.path)}&kind=overlay`;
+    box.innerHTML=`<video id="th-vid" controls autoplay loop src="${src}"></video>`;
+    const vd=$('#th-vid'); if(vd) vd.volume=0.2;
+    cap.innerHTML=`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>#${s.idx} · ${s.title}</b> <span style="color:var(--mut);font-size:12px">(${s.time})</span><span style="flex:1"></span><button style="padding:2px 8px;font-size:12px" data-p="${s.path.replace(/"/g,'&quot;')}" onclick="stopTheaterAudio();openClip(this.dataset.p)">Open Full Clip →</button></div>${s.fix?`<div style="color:var(--grn);margin-top:6px">💡 ${s.fix}</div>`:''}`;
+  } else {
+    const sheet=s.type==='outro'?'half2_sheet.jpg':'half1_sheet.jpg';
+    box.innerHTML=`<img src="/api/match/sheet?match_id=${enc(TH_DATA.match_id)}&name=${sheet}" alt="Match overview sheet">`;
+    cap.innerHTML=`<b>${s.title}</b><div style="color:var(--mut);font-size:13px;margin-top:4px">${s.narration}</div>`;
+  }
+}
+
+function startTheaterSession(){
+  if(!TH_DATA||!TH_DATA._segs?.length)return;
+  TH_PLAYING=true;
+  playTheaterSeg(0,true);
+}
+
+function playTheaterSeg(idx, autoNext){
+  if(!TH_DATA||!TH_DATA._segs?.[idx])return;
+  TH_PLAYING=autoNext;
+  selectTheaterVisual(idx);
+  const a=$('#th-audio');
+  if(!a)return;
+  a.src=`/api/match/theater/tts?match_id=${enc(TH_DATA.match_id)}&idx=${idx}&_=${Date.now()}`;
+  a.onerror=async()=>{const r=await fetch(a.src);alert((await r.json().catch(()=>({detail:'TTS error'}))).detail);TH_PLAYING=false};
+  a.onended=()=>{
+    if(TH_PLAYING && idx+1 < TH_DATA._segs.length){
+      playTheaterSeg(idx+1,true);
+    } else {
+      TH_PLAYING=false;
+    }
+  };
+  a.play().catch(()=>{});
+}
+
 /* Stats & Big-Picture Pattern */
+let BP_SCOPE='all';
 async function showStats(){
   clearTimeout(POLL); MODE='stats';
   $('#nav-stats').classList.add('on');
-  const d=await api('/api/stats');
+  const d=await api('/api/stats?scope='+enc(BP_SCOPE));
   if(MODE!=='stats')return;
-  const s=d.stats, job=d.job;
-  const repHtml=job?.state==='running'?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:d.report?md(d.report):'<i>Click "Generate Big-Picture Review" to find your repeating habits across all analyzed clips.</i>';
+  const s=d.stats, job=d.job, rm=d.report_meta;
+  const repHtml=job?.state==='running'?`<div class="status">⏳ ${job.msg}</div>`:job?.state==='error'?`<div class="err">${job.msg}</div>`:d.report?md(d.report):'<i>Click "Generate Big-Picture Review" to find your repeating habits across the selected scope.</i>';
+
+  const dlist=(DATES.dates||[]).map(x=>`<option value="${x.date}" ${BP_SCOPE===x.date?'selected':''}>Date: ${x.date}</option>`).join('');
+  const sbar=`<div class="filter" style="margin-bottom:12px">
+    <span>Scope:</span>
+    ${[['all','All analyzed'],['last10','Last 10'],['last25','Last 25']].map(([k,l])=>`<button class="${BP_SCOPE===k?'primary':''}" style="padding:3px 10px" onclick="BP_SCOPE='${k}';showStats()">${l}</button>`).join('')}
+    <select style="padding:3px 8px" onchange="BP_SCOPE=this.value;showStats()">
+      <option value="all" ${BP_SCOPE==='all'?'selected':''}>All dates</option>
+      ${dlist}
+    </select>
+  </div>`;
+
+  const dtc=Object.entries(s.death_tag_counts||{});
+  const tc=dtc.length?dtc:Object.entries(s.tag_counts||{});
+  const maxC=tc.length?tc[0][1]:1;
+  const leakTitle=dtc.length?'💀 Top Causes of Death (Map-Reduce)':'🏷 Top Repeating Game-Sense Tags';
+  const leakCard=tc.length?`<div class="card"><b>${leakTitle}</b><div style="margin-top:10px;display:flex;flex-direction:column;gap:6px">${tc.map(([t,c])=>`<div style="display:flex;align-items:center;gap:10px;font-size:13px"><span style="width:230px;color:${t==='good_play'?'var(--grn)':'var(--txt)'}">${t.replace(/_/g,' ')}</span><div style="flex:1;background:var(--panel2);height:10px;border-radius:99px;overflow:hidden"><div style="width:${Math.round(100*c/maxC)}%;height:100%;background:${t==='good_play'?'var(--grn)':'var(--red)'}"></div></div><b style="width:28px;text-align:right">${c}</b></div>`).join('')}</div></div>`:'';
+
+  const mkSplit=(title,obj)=>{
+    const rows=Object.entries(obj||{});
+    if(!rows.length)return '';
+    return `<div class="card" style="flex:1;min-width:240px;margin:0"><b>${title}</b><div style="margin-top:8px">${rows.map(([k,v])=>`<div class="stat"><span>${k} (${v.clips})</span><span><span style="color:var(--grn)">${v.kills}K</span> / <span style="color:var(--red)">${v.deaths}D</span> · ${Math.round(100*v.move_err/Math.max(1,v.clips))}% move</span></div>`).join('')}</div></div>`;
+  };
+  const splits=(Object.keys(s.by_agent||{}).length||Object.keys(s.by_map||{}).length)?`<div class="row" style="margin-bottom:14px">${mkSplit('By Agent',s.by_agent)}${mkSplit('By Map',s.by_map)}</div>`:'';
+
+  const tr=s.trend;
+  const trendChip=tr?`<div class="kpi"><div class="lbl">Move-Err Trend</div><div class="val" style="font-size:17px;color:${tr.move_error_pct_older_to_recent[1]<=tr.move_error_pct_older_to_recent[0]?'var(--grn)':'var(--red)'}">${tr.move_error_pct_older_to_recent[0]}% → ${tr.move_error_pct_older_to_recent[1]}%</div></div>`:'';
+  const metaNote=rm?`<span style="font-size:11px;color:var(--mut)">${rm.scope} (${rm.clips} clips · ${rm.generated_at||''})</span> ${fmtTok(rm)}`:'';
+
+  const rm_riot=s.riot;
+  const riotCard=rm_riot?`<div class="card">
+    <div class="coachbar">
+      <h3>🎯 Riot Profile · ${rm_riot.profile.riot_id} — <span style="color:var(--yel)">${rm_riot.profile.rank}</span> (${rm_riot.profile.rr} RR · Peak ${rm_riot.profile.peak_rank||'—'})</h3>
+      <span style="font-size:11px;color:var(--mut)">Synced ${rm_riot.synced_at||''}</span>
+      <button onclick="syncRiot(false)">↻ Sync Riot</button>
+    </div>
+    <div class="kpis" style="margin-bottom:10px">
+      <div class="kpi"><div class="lbl">${rm_riot.mode||'Comp'} Win% (${rm_riot.matches_count}g)</div><div class="val" style="color:${rm_riot.win_pct>=50?'var(--grn)':'var(--red)'}">${rm_riot.win_pct}%</div></div>
+      <div class="kpi"><div class="lbl">K/D Ratio</div><div class="val">${rm_riot.kd}</div></div>
+      <div class="kpi"><div class="lbl">Avg HS%</div><div class="val">${rm_riot.avg_hs_pct}%</div></div>
+      <div class="kpi"><div class="lbl">Avg ACS</div><div class="val">${rm_riot.avg_acs}</div></div>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${(rm_riot.recent_matches||[]).map(m=>`<span class="tag ${m.wl==='W'?'kill':'death'}">${m.wl} ${m.score} · ${m.map} · ${m.agent} (${m.kda}, ${m.hs_pct}% HS)</span>`).join('')}</div>
+  </div>`:`<div class="card" style="display:flex;justify-content:space-between;align-items:center"><span>Connect your Riot ID + HenrikDev API key in <b>⚙ Settings</b> to pull rank, HS%, ACS & exact match headers.</span><button onclick="openSettings()">⚙ Connect Riot</button></div>`;
+
   $('#main').innerHTML=`
   <div class="topbar"><button onclick="showGallery()">← Gallery</button><span class="title">Session Stats & Big-Picture Patterns</span></div>
+  ${riotCard}
+  ${sbar}
   <div class="kpis">
     <div class="kpi"><div class="lbl">Analyzed Clips</div><div class="val">${s.analyzed_clips}</div></div>
     <div class="kpi"><div class="lbl">Kills / Deaths / Assists</div><div class="val"><span style="color:var(--grn)">${s.kills}</span> / <span style="color:var(--red)">${s.deaths}</span> / <span style="color:var(--pur)">${s.assists}</span></div></div>
     <div class="kpi"><div class="lbl">Move Error (Blue)</div><div class="val" style="color:${s.move_error_pct>30?'var(--red)':'var(--grn)'}">${s.move_error_pct}%</div></div>
     <div class="kpi"><div class="lbl">Crossfire Fights</div><div class="val">${s.crossfire_pct}%</div></div>
     <div class="kpi"><div class="lbl">Avg |Offset X|</div><div class="val">${fmt(s.avg_abs_offset_x_deg,'°')}</div></div>
-    <div class="kpi"><div class="lbl">Avg Offset Y</div><div class="val">${fmt(s.avg_offset_y_deg,'°')}</div></div>
+    ${trendChip}
   </div>
+  ${leakCard}
+  ${splits}
   <div class="card coach">
     <div class="coachbar">
       <h3>🧠 Big-Picture Pattern (${CFG.rank||'Gold 2'})</h3>
+      ${metaNote}
       <button class="primary" onclick="genBigPicture()">Generate Big-Picture Review</button>
       ${d.report?'<button onclick="playBigTTS()">🔊 Listen (Kokoro)</button>':''}
       <audio id="bp-tts" controls style="display:none;height:32px"></audio>
@@ -471,7 +739,7 @@ async function showStats(){
   if(job?.state==='running') POLL=setTimeout(showStats,1500);
 }
 async function genBigPicture(){
-  await api('/api/big_picture',{method:'POST'});
+  await api('/api/big_picture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope:BP_SCOPE})});
   showStats();
 }
 function playBigTTS(){

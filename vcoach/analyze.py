@@ -189,6 +189,52 @@ def render_overlay(path: str, t0: float, t1: float, events: list[Event], shots: 
         raw.replace(out / "overlay.mp4")
 
 
+def _grab_frame(path: str, t: float) -> np.ndarray | None:
+    if t < 0:
+        return None
+    cap = cv2.VideoCapture(str(path))
+    cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+    ok, f = cap.read()
+    cap.release()
+    return f if ok else None
+
+
+def _build_prefight_strip(kfs: dict[str, np.ndarray], ev_t: float) -> np.ndarray | None:
+    """Compose a single 1280x720 2x2 image: [t-4s, t-2s, t-1s, 2x upscaled minimap].
+    Gives Gemini 4s of pre-fight context + razor-sharp minimap in ONE vision image (saves tokens)."""
+    ref = kfs.get("t-2s") if "t-2s" in kfs else kfs.get("t-1s")
+    if ref is None:
+        return None
+    tw, th = 640, 360
+
+    def tile(img: np.ndarray | None, label: str) -> np.ndarray:
+        if img is None:
+            t = np.zeros((th, tw, 3), np.uint8)
+        else:
+            t = cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA)
+        cv2.rectangle(t, (0, 0), (195, 24), (15, 20, 25), -1)
+        cv2.putText(t, label, (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 230, 255), 1, cv2.LINE_AA)
+        return t
+
+    # 2x upscaled minimap crop centered on a dark canvas
+    h, w = ref.shape[:2]
+    mx, my, mw, mh = roi_px(_CFG["rois"]["minimap"], w, h)
+    mm = ref[my:my + mh, mx:mx + mw]
+    mm_tile = np.full((th, tw, 3), 18, np.uint8)
+    if mm.size > 0:
+        scale = min((tw - 20) / mm.shape[1], (th - 34) / mm.shape[0])
+        nw, nh = int(mm.shape[1] * scale), int(mm.shape[0] * scale)
+        mm_up = cv2.resize(mm, (nw, nh), interpolation=cv2.INTER_CUBIC)
+        ox, oy = (tw - nw) // 2, 26 + (th - 26 - nh) // 2
+        mm_tile[oy:oy + nh, ox:ox + nw] = mm_up
+    cv2.rectangle(mm_tile, (0, 0), (260, 24), (15, 20, 25), -1)
+    cv2.putText(mm_tile, "MINIMAP (2x @ t-2s)", (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (46, 230, 166), 1, cv2.LINE_AA)
+
+    top = np.hstack([tile(kfs.get("t-4s"), f"t-4s ({max(0, ev_t-4):.1f}s)"), tile(kfs.get("t-2s"), f"t-2s ({max(0, ev_t-2):.1f}s)")])
+    bot = np.hstack([tile(kfs.get("t-1s"), f"t-1s ({max(0, ev_t-1):.1f}s)"), mm_tile])
+    return np.vstack([top, bot])
+
+
 def analyze(path: str, out_root: Path = OUT_DIR, overlay: bool = True, color: str | None = None) -> dict:
     path = str(path)
     out = out_dir_for(path, out_root)
@@ -215,16 +261,28 @@ def analyze(path: str, out_root: Path = OUT_DIR, overlay: bool = True, color: st
     except Exception:
         shots = []
 
-    engagements, kf_paths = [], []
+    engagements, kf_paths, ai_frames = [], [], []
     for k, ev in enumerate(events):
         eng, kfs = _engagement(path, ev.t, shots, w, h, color=color)
         eng.update(kind=ev.kind, t_event=ev.t)
         engagements.append(eng)
-        for name in ("t-2s", "t-1s", "first_seen", "peak_enemies", "event"):
+        f4 = _grab_frame(path, max(0.0, ev.t - 4.0))
+        if f4 is not None:
+            kfs["t-4s"] = f4
+        strip = _build_prefight_strip(kfs, ev.t)
+        if strip is not None:
+            sp = out / "keyframes" / f"e{k}_prefight_strip.jpg"
+            cv2.imwrite(str(sp), strip, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            kf_paths.append(str(sp))
+            if k == 0:
+                ai_frames.append(str(sp))
+        for name in ("t-4s", "t-2s", "t-1s", "first_seen", "peak_enemies", "event"):
             if name in kfs:
                 p = out / "keyframes" / f"e{k}_{name}.jpg"
                 cv2.imwrite(str(p), kfs[name], [cv2.IMWRITE_JPEG_QUALITY, 85])
                 kf_paths.append(str(p))
+                if k == 0 and name in ("first_seen", "event"):
+                    ai_frames.append(str(p))
 
     t0 = max(0.0, events[0].t - PRE)
     t1 = min(dur, events[-1].t + 1.5)
@@ -234,6 +292,6 @@ def analyze(path: str, out_root: Path = OUT_DIR, overlay: bool = True, color: st
           "overlay_span": [round(t0, 3), round(t1, 3)], "spectator_clip": spectator,
           "enemy_color": color or load_rois()["enemy_highlight"]["active"],
           "events": events_json(events), "engagements": engagements, "audio_onsets": shots[:60],
-          "keyframes": kf_paths}
+          "keyframes": kf_paths, "ai_frames": ai_frames or kf_paths[:3]}
     (out / "timeline.json").write_text(json.dumps(tl, indent=1))
     return tl

@@ -39,24 +39,29 @@ def iter_frames(path: str, step: int = 1, t0: float = 0.0, t1: float | None = No
 
 def find_events(
     path: str,
-    step: int = 2,
+    step: int | None = None,
     persist: int = 3,
     drop_sec: float = 1.0,
+    min_death_gap: float = 6.0,
 ) -> tuple[list[Event], list[dict]]:
-    """Scan clip at fps/step. Debounced per-kind row count.
+    """Scan clip at ~15 fps (auto-scaled for 30/60fps). Debounced per-kind row count.
 
-    When an older row above fades out, Valorant slides remaining rows UP (row idx decreases)
-    with a brief ~0.1-0.4s transition where HSV detection drops to 0.
-    To avoid double-counting a single kill as multiple kills:
-      - lowering `stable[k]` requires the lower count to persist for `drop_sec` seconds, AND
-      - if a row re-appears within `drop_sec` at a smaller row index, treat it as the same row sliding up.
+    Guards against:
+      - rows sliding upward when an older row expires (`drop_sec` + smaller `idx` check)
+      - impossible duplicate deaths within `min_death_gap` seconds
     """
+    if step is None:
+        cap = cv2.VideoCapture(str(path))
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        cap.release()
+        step = max(1, round(fps / 15.0))
     events: list[Event] = []
     trace = []
     stable = {"kill": 0, "death": 0}
     cand = {"kill": [0, 0, None], "death": [0, 0, None]}   # value, hits, (frame, t) of first hit
     drop_since = {"kill": None, "death": None}
     last_seen = {"kill": (None, []), "death": (None, [])}  # (last_t, sorted row indices)
+    last_death_t: float | None = None
 
     for i, t, f in iter_frames(path, step=step):
         rows = own_rows(f)
@@ -108,8 +113,13 @@ def find_events(
                     and cur <= len(prev_idxs)
                 )
                 if not slid_up:
-                    for _ in range(cur - stable[k]):
-                        events.append(Event(k, round(ev_t, 3), ev_frame))
+                    if k == "death":
+                        if last_death_t is None or (ev_t - last_death_t) >= min_death_gap:
+                            events.append(Event("death", round(ev_t, 3), ev_frame))
+                            last_death_t = ev_t
+                    else:
+                        for _ in range(cur - stable[k]):
+                            events.append(Event(k, round(ev_t, 3), ev_frame))
                 stable[k] = cur
                 last_seen[k] = (t, by_kind[k])
                 c[:] = [cur, 0, None]

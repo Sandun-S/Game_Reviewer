@@ -200,12 +200,12 @@
     "_comment": "OpenCV HSV (H 0-180). Player rows in killfeed have a yellow border/chevron.",
     "own_row_yellow": [
       [
-        18,
-        70,
-        140
+        19,
+        75,
+        145
       ],
       [
-        40,
+        38,
         255,
         255
       ]
@@ -247,7 +247,7 @@
   },
   "enemy_highlight": {
     "_comment": "Pick to match in-game Enemy Highlight Color. Ranges are starting points; tune with tools/tune_hsv.py.",
-    "active": "red",
+    "active": "purple",
     "red": [
       [
         0,

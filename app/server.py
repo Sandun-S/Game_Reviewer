@@ -741,13 +741,32 @@ def start_match_theater(req: MatchReq):
             return THEATER_JOBS[mid]
         if (mdir / "theater.json").exists() and not req.force:
             return {"state": "done", "cached": True}
-        THEATER_JOBS[mid] = {"state": "running", "msg": "Starting Coach Theater (agentic zoom)…"}
+        t0 = datetime.now().timestamp()
+        THEATER_JOBS[mid] = {
+            "state": "running",
+            "msg": "Starting Coach Theater…",
+            "started_at": t0,
+            "log": ["[00:00] Starting Coach Theater…"],
+        }
     s = settings()
 
     def _work():
         try:
             def _prog(msg: str):
-                THEATER_JOBS[mid] = {"state": "running", "msg": msg}
+                job = THEATER_JOBS.get(mid) or {}
+                el = max(0, int(datetime.now().timestamp() - job.get("started_at", t0)))
+                ts = f"{el // 60:02d}:{el % 60:02d}"
+                logs = list(job.get("log") or [])
+                entry = f"[{ts}] {msg}"
+                if not logs or logs[-1] != entry:
+                    logs.append(entry)
+                THEATER_JOBS[mid] = {
+                    "state": "running",
+                    "msg": msg,
+                    "started_at": job.get("started_at", t0),
+                    "elapsed_s": el,
+                    "log": logs[-30:],
+                }
             match_review.run_coach_theater(
                 match_id=mid,
                 clip_paths=req.clip_paths,
@@ -759,10 +778,12 @@ def start_match_theater(req: MatchReq):
                 rank=s["rank"],
                 progress=_prog,
             )
-            THEATER_JOBS[mid] = {"state": "done", "msg": ""}
+            job = THEATER_JOBS.get(mid) or {}
+            THEATER_JOBS[mid] = {"state": "done", "msg": "", "log": job.get("log", [])}
         except Exception as e:
             traceback.print_exc()
-            THEATER_JOBS[mid] = {"state": "error", "msg": str(e)[-600:]}
+            job = THEATER_JOBS.get(mid) or {}
+            THEATER_JOBS[mid] = {"state": "error", "msg": str(e)[-600:], "log": job.get("log", [])}
 
     threading.Thread(target=_work, daemon=True).start()
     return THEATER_JOBS[mid]

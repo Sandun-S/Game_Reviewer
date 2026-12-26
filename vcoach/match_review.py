@@ -335,13 +335,15 @@ def run_coach_theater(
     # 1. Reuse cached timelines (or run fast CV sweep for any missing clips)
     items = []
     by_name: dict[str, dict] = {}
+    cached_n = 0
     for idx, cp in enumerate(ordered, 1):
         o = out_dir_for(cp)
         tlp = o / "timeline.json"
         if tlp.exists():
             tl = json.loads(tlp.read_text())
+            cached_n += 1
         else:
-            _p(f"CV sweep {idx}/{len(ordered)}: {cp.name[-20:]}…")
+            _p(f"🎞 CV sweep {idx}/{len(ordered)}: {cp.name.replace('VALORANT ', '')}")
             tl = analyze(str(cp), overlay=False, color=color)
         pat, prio = _pattern_of(tl)
         e0 = (tl.get("engagements") or [{}])[0]
@@ -382,15 +384,19 @@ def run_coach_theater(
         cut = max(1, len(items) // 2)
         half1, half2 = items[:cut], items[cut:]
 
+    if cached_n:
+        _p(f"✓ Loaded {cached_n}/{len(ordered)} cached clip timelines")
     s1_p, s2_p = mdir / "half1_sheet.jpg", mdir / "half2_sheet.jpg"
     if not s1_p.exists():
+        _p(f"🖼 Building {h1_name} visual contact sheet…")
         _build_half_sheet(sorted([x for x in half1 if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:6], s1_p, h1_name)
     if not s2_p.exists():
+        _p(f"🖼 Building {h2_name} visual contact sheet…")
         _build_half_sheet(sorted([x for x in half2 if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:6], s2_p, h2_name)
     sheets = [p for p in (s1_p, s2_p) if p.exists()]
 
-    # Build compact manifest of up to 24 non-spectator clips so Gemini sees the whole match
-    cands = sorted([x for x in items if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:24]
+    # Build compact manifest of up to 30 non-spectator clips so Gemini sees the whole match
+    cands = sorted([x for x in items if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:30]
     manifest = [
         {
             "clip": x["clip"],
@@ -417,13 +423,13 @@ def run_coach_theater(
 Step 1: Read the two overview sheets first:
 {sheets_txt}
 
-Step 2: Pick between **3 and 8** MOST TEACHABLE, DISTINCT clips from the manifest below depending on how much actually happened in this match (a short stomp may only need 3-4 chapters; a tight 24-round/OT match may warrant 6-8). Do NOT pick repetitive copies of the same mistake — pick 1 representative per distinct leak (mention if it repeated), plus 1-2 strong highlights/kills if present.
+Step 2: Pick between **3 and 12** MOST TEACHABLE, DISTINCT clips from the manifest below depending on how much actually happened in this match (a short stomp may only need 3-5 chapters; a full 24-round or overtime match with many distinct mistakes/plays can have 8-12 chapters). Do NOT pick repetitive copies of the same mistake — pick 1 representative per distinct leak (mention if it repeated), plus 1-2 strong highlights/kills if present.
 Step 3: ZOOM IN! Use your file-reading tool on the `prefight_strip` and `event` frames of ONLY the clips you chose so you see the exact minimap spacing, utility in hand, cover, HP, and combat report before writing your coaching.
 
 RIOT MATCH DATA:
 {json.dumps(riot_match, indent=1) if riot_match else "Not synced"}
 
-CLIP MANIFEST (pick 3-8 exact `clip` filenames from here):
+CLIP MANIFEST (pick 3-12 exact `clip` filenames from here):
 {json.dumps(manifest, indent=1)}
 
 Return ONLY a single ```json``` block with this exact schema (keep every `narration` natural, punchy, spoken-friendly for TTS — 2-3 sentences max per chapter, NO raw degree decimals):
@@ -451,7 +457,7 @@ Return ONLY a single ```json``` block with this exact schema (keep every `narrat
 ```"""
 
     if backend in ("gemini", "both"):
-        raw, meta = _agy(prompt, model=agy_model, timeout=360)
+        raw, meta = _agy(prompt, model=agy_model, timeout=360, on_event=_p)
     else:
         raw, meta = _ollama(LOCAL_TEXT, f"{prompt}\n/no_think")
 

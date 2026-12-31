@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from vcoach import match_review, riot, tts
+from vcoach import match_review, memory_db, riot, tts
 from vcoach.analyze import analyze, out_dir_for
 from vcoach.coach import AVAILABLE_AGY_MODELS, coach_big_picture, coach_with_meta, split_coach_and_tags
 from vcoach.config import CLIPS_ROOT, CONFIG_DIR, OUT_DIR, ROOT
@@ -95,10 +95,15 @@ def _run(clip: Path, s: dict, force: bool):
         tlp = o / "timeline.json"
         ovp = o / "overlay.mp4"
         if force or not tlp.exists() or not ovp.exists():
-            JOBS[key] = {"state": "running", "msg": "Analyzing video (CV + audio overlay)…"}
+            JOBS[key] = {"state": "running", "msg": "Analyzing video (3-window telemetry + audio overlay)…"}
             tl = analyze(key, color=s.get("enemy_color"))
         else:
             tl = json.loads(tlp.read_text())
+        try:
+            rm = riot.match_for_timestamp(_clip_dt(clip))
+            memory_db.upsert_clip_event(tl, match_id=rm["matchid"] if rm else None, riot_match=rm)
+        except Exception:
+            pass
         cp = o / f"coach_{backend}.md"
         mp3 = o / f"coach_{backend}.mp3"
         metap = o / f"coach_{backend}.meta.json"
@@ -564,8 +569,15 @@ def _aggregate_stats(scope: str = "all") -> tuple[dict, list[dict]]:
         "by_map": by_map,
         "trend": trend,
         "riot": riot.macro_summary(),
+        "player_history": memory_db.get_player_history(last_n_matches=5),
     }
     return stats, clip_notes
+
+
+@app.get("/api/memory/summary")
+def get_memory_summary(matches: int = 5):
+    memory_db.backfill_from_out_dir()
+    return memory_db.get_player_history(last_n_matches=matches)
 
 
 @app.post("/api/riot/sync")

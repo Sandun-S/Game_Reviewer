@@ -13,6 +13,8 @@ from .config import OUT_DIR, load_rois, px_to_deg, roi_px
 from .enemy import detect
 from .events import Event, events_json, find_events, iter_frames
 from .motion import MotionTracker
+from .taxonomy import classify_engagement
+from .telemetry import extract_3window_telemetry, _is_flashed
 
 PRE, POST = 3.0, 0.7   # seconds around each event
 MAX_EVENTS = 5
@@ -100,7 +102,8 @@ def _engagement(path: str, ev_t: float, shots: list[float], w: int, h: int, colo
                 keyframes["peak_enemies"] = f.copy()
 
         d = _nearest(dets, w, h)
-        if d and first_seen is None:
+        # Pre-death frame guard: clamp first_seen strictly before death fade & skip flashed frames
+        if d and first_seen is None and t <= ev_t - 0.15 and not _is_flashed(f):
             ox, oy = px_to_deg(d.head[0] - w / 2, d.head[1] - h / 2, w, h)
             first_seen, first_det = round(t, 3), [round(ox, 2), round(oy, 2)]
             keyframes["first_seen"] = f.copy()
@@ -115,6 +118,8 @@ def _engagement(path: str, ev_t: float, shots: list[float], w: int, h: int, colo
             keyframes["t-2s"] = f.copy()
         if abs(t - (ev_t - 1.0)) < 0.02:
             keyframes["t-1s"] = f.copy()
+        if abs(t - (ev_t - 0.25)) < 0.02:
+            keyframes["pre_death"] = f.copy()
         if abs(t - ev_t) < 0.02:
             keyframes["event"] = f.copy()
         last = (yaw, pitch)
@@ -136,6 +141,8 @@ def _engagement(path: str, ev_t: float, shots: list[float], w: int, h: int, colo
     return {
         "enemy_first_seen": first_seen,
         "crosshair_offset_deg_at_first_seen": first_det,
+        "horiz_flick_deg": round(abs(first_det[0]), 2) if first_det else None,
+        "vert_head_drift_deg": round(first_det[1], 2) if first_det else None,
         "first_shot": first_shot,
         "reaction_ms": reaction_ms,
         "ongoing_fight_audio": ongoing_audio,
@@ -262,9 +269,18 @@ def analyze(path: str, out_root: Path = OUT_DIR, overlay: bool = True, color: st
         shots = []
 
     engagements, kf_paths, ai_frames = [], [], []
+    kill_count = sum(1 for e in events if e.kind == "kill")
     for k, ev in enumerate(events):
         eng, kfs = _engagement(path, ev.t, shots, w, h, color=color)
         eng.update(kind=ev.kind, t_event=ev.t)
+        # 3-window deterministic telemetry (Macro Setup + Micro Exec + Trade Check)
+        tel = extract_3window_telemetry(path, ev.t, ev.kind, fps, dur, cfg=_CFG)
+        eng["telemetry"] = tel
+        # Keep moved_while_shooting aligned with first-bullet Shooting Error Graph
+        if tel["micro_exec"].get("move_error_first_bullet"):
+            eng["moved_while_shooting"] = True
+        tax = classify_engagement(eng, spectator_clip=spectator, multi_kill_count=kill_count)
+        eng["taxonomy"] = tax
         engagements.append(eng)
         f4 = _grab_frame(path, max(0.0, ev.t - 4.0))
         if f4 is not None:
@@ -276,13 +292,14 @@ def analyze(path: str, out_root: Path = OUT_DIR, overlay: bool = True, color: st
             kf_paths.append(str(sp))
             if k == 0:
                 ai_frames.append(str(sp))
-        for name in ("t-4s", "t-2s", "t-1s", "first_seen", "peak_enemies", "event"):
+        for name in ("t-4s", "t-2s", "t-1s", "pre_death", "first_seen", "peak_enemies", "event"):
             if name in kfs:
                 p = out / "keyframes" / f"e{k}_{name}.jpg"
                 cv2.imwrite(str(p), kfs[name], [cv2.IMWRITE_JPEG_QUALITY, 85])
                 kf_paths.append(str(p))
-                if k == 0 and name in ("first_seen", "event"):
-                    ai_frames.append(str(p))
+                if k == 0 and name in ("first_seen", "pre_death", "event"):
+                    if len(ai_frames) < 3:
+                        ai_frames.append(str(p))
 
     t0 = max(0.0, events[0].t - PRE)
     t1 = min(dur, events[-1].t + 1.5)

@@ -94,3 +94,42 @@ def own_rows(frame: np.ndarray) -> list[Row]:
             continue
         rows.append(Row(i, kind, int(x_lo + best[2]), x_lo + rx0, x_lo + rx1, int(best[1])))
     return rows
+
+
+def ally_kill_rows(frame: np.ndarray) -> int:
+    """Count killfeed rows where a TEAMMATE (non-self) killed an enemy:
+    ally_teal dominates the left half and enemy_red dominates the right half,
+    without the player's yellow own-row marker."""
+    h, w = frame.shape[:2]
+    s = w / 1280
+    kr = _CFG["killfeed_rows"]
+    col = _CFG["colors_hsv"]
+    x_lo = int(0.765 * w)
+    count = 0
+    for i in range(kr["max_rows"]):
+        y0 = int((kr["top"] + i * kr["pitch"]) * h) - int(2 * s)
+        y1 = int((kr["top"] + i * kr["pitch"] + kr["height"]) * h) + int(3 * s)
+        band = frame[max(0, y0):y1, x_lo:w]
+        if band.size == 0:
+            continue
+        hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+        ext = _row_extent(hsv)
+        if ext is None:
+            continue
+        rx0, rx1 = ext
+        if x_lo + rx1 < kr["right"] * w - 10 * s or (rx1 - rx0) < 150 * s:
+            continue
+        mid_x = (rx0 + rx1) // 2
+        y_a, y_b = int(0.28 * hsv.shape[0]), int(0.72 * hsv.shape[0])
+        left_half = hsv[y_a:y_b, rx0:mid_x]
+        right_half = hsv[y_a:y_b, mid_x:rx1 + 1]
+        if left_half.size == 0 or right_half.size == 0:
+            continue
+        l_teal = _mask(left_half, col["ally_teal"]).mean() / 255
+        r_red = _mask(right_half, col["enemy_red"]).mean() / 255
+        if l_teal >= 0.14 and r_red >= 0.14:
+            # Exclude player's own kill row (bright yellow on left)
+            l_yellow = _mask(left_half, col["own_row_yellow"]).mean() / 255
+            if l_yellow < 0.08:
+                count += 1
+    return count

@@ -725,9 +725,26 @@ async function showStats(){
     <div style="display:flex;gap:6px;flex-wrap:wrap">${(rm_riot.recent_matches||[]).map(m=>`<span class="tag ${m.wl==='W'?'kill':'death'}">${m.wl} ${m.score} · ${m.map} · ${m.agent} (${m.kda}, ${m.hs_pct}% HS)</span>`).join('')}</div>
   </div>`:`<div class="card" style="display:flex;justify-content:space-between;align-items:center"><span>Connect your Riot ID + HenrikDev API key in <b>⚙ Settings</b> to pull rank, HS%, ACS & exact match headers.</span><button onclick="openSettings()">⚙ Connect Riot</button></div>`;
 
+  const ph=s.player_history;
+  const fr=ph?.active_focus_rule;
+  const phLeaks=Object.entries(ph?.last_5_matches_top_leaks||{});
+  const phMax=phLeaks.length?phLeaks[0][1]:1;
+  const vStat=ph?.vertical_crosshair_status;
+  const vCol=vStat==='HEAD_LEVEL_GOOD'?'var(--grn)':(vStat?'var(--red)':'var(--mut)');
+  const focusCard=ph?`<div class="card" style="border-left:3px solid var(--cyn)">
+    <div class="coachbar">
+      <h3>🧭 Cross-Match Coach Memory (${ph.matches_tracked||0} recent matches · ${ph.total_events_logged||0} events)</h3>
+      ${ph.traded_death_pct!=null?`<span class="tag ${ph.traded_death_pct>=35?'kill':'death'}">Traded Deaths: ${ph.traded_death_pct}%</span>`:''}
+      ${vStat?`<span class="tag" style="color:${vCol}">Crosshair Height: ${vStat.replace(/_/g,' ')} (${ph.vertical_crosshair_drift_avg_deg>0?'+':''}${ph.vertical_crosshair_drift_avg_deg}°)</span>`:''}
+    </div>
+    ${fr?`<div style="margin:8px 0;padding:8px 10px;background:var(--panel2);border-radius:6px;font-size:13px"><b>🎯 Active Focus Rule:</b> ${fr.rule} ${fr.target_tag?`<span class="tag death" style="margin-left:6px">${fr.target_tag.replace(/_/g,' ')}</span>`:''} <span style="color:var(--mut);font-size:11px">(from ${fr.from_map||'last match'}, prev count: ${fr.prev_match_count})</span></div>`:'<div style="font-size:12px;color:var(--mut);margin:6px 0">Run a Full-Match Review or Coach Theater to lock in your next Focus Rule.</div>'}
+    ${phLeaks.length?`<div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">${phLeaks.map(([t,c])=>`<div style="display:flex;align-items:center;gap:10px;font-size:12px"><span style="width:230px">${t.replace(/_/g,' ')}</span><div style="flex:1;background:var(--panel2);height:8px;border-radius:99px;overflow:hidden"><div style="width:${Math.round(100*c/phMax)}%;height:100%;background:var(--cyn)"></div></div><b style="width:24px;text-align:right">${c}</b></div>`).join('')}</div>`:''}
+  </div>`:'';
+
   $('#main').innerHTML=`
   <div class="topbar"><button onclick="showGallery()">← Gallery</button><span class="title">Session Stats & Big-Picture Patterns</span></div>
   ${riotCard}
+  ${focusCard}
   ${sbar}
   <div class="kpis">
     <div class="kpi"><div class="lbl">Analyzed Clips</div><div class="val">${s.analyzed_clips}</div></div>

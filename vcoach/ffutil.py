@@ -55,3 +55,18 @@ def mux_h264(video_only: str | Path, src_clip: str | Path, start: float, dur: fl
         check=True,
     )
     return Path(out)
+
+
+def cut_mini_clip(src_clip: str | Path, start: float, dur: float, out: str | Path, fps: int = 15, width: int = 1280) -> Path:
+    """Extract a compact 6s H.264 mini-clip (720p @ 15fps) for Gemini video inspection on high-motion deaths."""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    start = max(0.0, start)
+    subprocess.run(
+        _cmd("ffmpeg", ["-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", _p(src_clip),
+                        "-vf", f"fps={fps},scale='min({width},iw)':-2",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+                        "-an", "-movflags", "+faststart", _p(out)]),
+        check=True,
+    )
+    return out

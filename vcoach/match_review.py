@@ -20,9 +20,11 @@ from typing import Callable
 import cv2
 import numpy as np
 
+from . import ffutil, memory_db
 from .analyze import analyze, out_dir_for
 from .coach import AGY_MODEL, _agy, _ollama, LOCAL_TEXT
 from .config import OUT_DIR, load_rois, roi_px
+from .taxonomy import TAXONOMY_V2, classify_engagement
 
 MATCHES_DIR = OUT_DIR / "_matches"
 _CFG = load_rois()
@@ -45,37 +47,42 @@ def _clip_ts(p: Path) -> float:
     return p.stat().st_mtime
 
 
-def _pattern_of(tl: dict) -> tuple[str, int]:
-    """Classify a clip into a primary mistake/highlight pattern + severity priority."""
+def _pattern_of(tl: dict) -> tuple[str, int, dict]:
+    """Classify a clip using Death Taxonomy v2 + Round-Leverage Score."""
     if tl.get("spectator_clip"):
-        return "assist_spectator", 0
+        return "ASSIST_SPECTATOR", 0, {"primary_tag": "ASSIST_SPECTATOR", "all_tags": [], "leverage_score": 0, "is_leak": False, "needs_miniclip": False, "coaching_hint": ""}
     engs = tl.get("engagements") or []
     if not engs:
-        return "other", 1
-    e = engs[0]
-    kind = e.get("kind")
-    me = bool(e.get("moved_while_shooting"))
-    cf = bool(e.get("crossfire_detected"))
-    off = e.get("crosshair_offset_deg_at_first_seen")
-    wide = bool(off and (abs(off[0]) > 6.0 or off[1] < -2.5))
-    if kind == "death":
-        if me:
-            return "move_error_death", 10
-        if cf:
-            return "crossfire_death", 9
-        if wide:
-            return "wide_flick_death", 8
-        return "duel_death", 6
-    if kind == "kill":
-        if len(engs) >= 2:
-            return "multi_kill", 7
-        return "kill_highlight", 4
-    return "other", 1
+        return "GOOD_PLAY", 10, {"primary_tag": "GOOD_PLAY", "all_tags": [], "leverage_score": 10, "is_leak": False, "needs_miniclip": False, "coaching_hint": ""}
+    e0 = engs[0]
+    tax = e0.get("taxonomy") or classify_engagement(
+        e0,
+        spectator_clip=bool(tl.get("spectator_clip")),
+        multi_kill_count=sum(1 for e in engs if e.get("kind") == "kill"),
+    )
+    return tax["primary_tag"], int(tax.get("leverage_score") or 0), tax
+
+
+def _strip_focus_json(raw: str) -> tuple[str, str | None, str | None]:
+    """Extract optional trailing ```json {"next_focus_rule":..., "focus_tag":...} ``` from match report."""
+    m = re.search(r"```json\s*(\{[\s\S]*?\})\s*```\s*$", raw.strip())
+    if not m:
+        return raw.strip(), None, None
+    clean = raw[: m.start()].strip()
+    try:
+        d = json.loads(m.group(1))
+        rule = (d.get("next_focus_rule") or "").strip() or None
+        tag = (d.get("focus_tag") or "").strip() or None
+        if tag and tag not in TAXONOMY_V2:
+            tag = None
+        return clean, rule, tag
+    except Exception:
+        return clean, None, None
 
 
 def _build_half_sheet(items: list[dict], out_path: Path, half_title: str) -> Path | None:
     """Build a 1920x1080 3x2 (or 2x2) contact sheet of up to 6 key moments from one half,
-    each tile showing the pre-contact/event frame + crisp 1.5x minimap inset + CV label."""
+    each tile showing a strictly pre-death frame + crisp 1.5x minimap inset + v2 telemetry label."""
     if not items:
         return None
     picked = items[:6]
@@ -84,9 +91,15 @@ def _build_half_sheet(items: list[dict], out_path: Path, half_title: str) -> Pat
     tw, th = 1920 // cols, 1080 // rows
     tiles = []
     for idx, it in enumerate(picked, 1):
-        # Prefer t-1s or first_seen so Gemini sees positioning + cover + util before dying
+        # Strictly pre-death frame preference: first_seen (clamped pre-death) -> pre_death -> t-1s -> t-2s
         kfs = it["tl"].get("keyframes") or []
-        kf = next((k for k in kfs if "first_seen" in k), None) or next((k for k in kfs if "t-1s" in k), None) or (kfs[0] if kfs else None)
+        kf = (
+            next((k for k in kfs if "first_seen" in k), None)
+            or next((k for k in kfs if "pre_death" in k), None)
+            or next((k for k in kfs if "t-1s" in k), None)
+            or next((k for k in kfs if "t-2s" in k), None)
+            or (kfs[0] if kfs else None)
+        )
         img = cv2.imread(kf) if kf else None
         if img is None:
             tile = np.zeros((th, tw, 3), np.uint8)
@@ -101,13 +114,17 @@ def _build_half_sheet(items: list[dict], out_path: Path, half_title: str) -> Pat
                 mm_up = cv2.resize(mm, (ms, ms), interpolation=cv2.INTER_CUBIC)
                 tile[th - ms - 4:th - 4, 4:4 + ms] = mm_up
                 cv2.rectangle(tile, (4, th - ms - 4), (4 + ms, th - 4), (46, 230, 166), 1)
-        # Header strip on tile
+        # Header strip on tile with deterministic alive count + v2 tag + trade status
         cv2.rectangle(tile, (0, 0), (tw, 28), (12, 16, 22), -1)
-        lbl = f"#{idx} {it['time']} | {it['pattern'].replace('_',' ').upper()}"
-        if it.get("off"):
-            lbl += f" | off {it['off'][0]:+.0f},{it['off'][1]:+.0f}deg"
-        col = (85, 70, 255) if "death" in it["pattern"] else (166, 230, 46)
-        cv2.putText(tile, lbl[:62], (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.52, col, 1, cv2.LINE_AA)
+        tel = it.get("telemetry") or {}
+        macro = tel.get("macro_setup") or {}
+        trade = tel.get("trade_check") or {}
+        xvy = f"{macro['allies_alive']}v{macro['enemies_alive']} " if macro.get("allies_alive") is not None else ""
+        tr_lbl = " [TRADED]" if trade.get("was_traded") else ""
+        lbl = f"#{idx} {it['time']} | {xvy}{it['pattern'].replace('_',' ')}{tr_lbl}"
+        is_leak = bool((it.get("taxonomy") or {}).get("is_leak"))
+        col = (85, 70, 255) if is_leak else (166, 230, 46)
+        cv2.putText(tile, lbl[:66], (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.50, col, 1, cv2.LINE_AA)
         tiles.append(tile)
     while len(tiles) < rows * cols:
         tiles.append(np.full((th, tw, 3), 15, np.uint8))
@@ -144,17 +161,22 @@ def run_match_review(
     if not ordered:
         raise RuntimeError("No clips found for this match.")
 
-    # 1. Fast local CV sweep (0 tokens, reuse cached timeline.json if present, skip overlay)
+    # 1. Fast local CV sweep (0 tokens, reuse cached v2 timeline.json if present, skip overlay)
     items = []
     for idx, cp in enumerate(ordered, 1):
         _p(f"CV sweep {idx}/{len(ordered)}: {cp.name[-20:]}…")
         o = out_dir_for(cp)
         tlp = o / "timeline.json"
+        tl = None
         if tlp.exists():
-            tl = json.loads(tlp.read_text())
-        else:
+            cand_tl = json.loads(tlp.read_text())
+            # Upgrade legacy v1 timelines that lack 3-window telemetry
+            e0_c = (cand_tl.get("engagements") or [{}])[0]
+            if "telemetry" in e0_c and "taxonomy" in e0_c:
+                tl = cand_tl
+        if tl is None:
             tl = analyze(str(cp), overlay=False, color=color)
-        pat, prio = _pattern_of(tl)
+        pat, prio, tax = _pattern_of(tl)
         e0 = (tl.get("engagements") or [{}])[0]
         items.append({
             "path": str(cp),
@@ -164,10 +186,13 @@ def run_match_review(
             "tl": tl,
             "pattern": pat,
             "prio": prio,
+            "taxonomy": tax,
+            "telemetry": e0.get("telemetry") or {},
             "kind": e0.get("kind", "unknown"),
             "move_err": bool(e0.get("moved_while_shooting")),
             "crossfire": bool(e0.get("crossfire_detected")),
             "off": e0.get("crosshair_offset_deg_at_first_seen"),
+            "vert_drift": e0.get("vert_head_drift_deg"),
         })
 
     # 2. Split into Half 1 & Half 2
@@ -186,6 +211,11 @@ def run_match_review(
         cut = max(1, len(items) // 2)
         half1, half2 = items[:cut], items[cut:]
 
+    # Log all clips to SQLite cross-match memory
+    for it in items:
+        sd = "attack" if ("ATTACK" in (h1_name if it in half1 else h2_name)) else ("defense" if ("DEFENSE" in (h1_name if it in half1 else h2_name)) else None)
+        memory_db.upsert_clip_event(it["tl"], match_id=match_id, riot_match=riot_match, side=sd)
+
     # 3. Deduplicate & pick 3-4 representative Key Moments (render overlays ONLY for these!)
     pat_counts: dict[str, int] = defaultdict(int)
     for it in items:
@@ -193,9 +223,8 @@ def run_match_review(
 
     picked_keys: list[dict] = []
     seen_pats: set[str] = set()
-    # Priority order: 1 representative per distinct death pattern, plus 1 best highlight kill
     for it in sorted(items, key=lambda x: (-x["prio"], x["ts"])):
-        if it["pattern"] in ("assist_spectator", "other"):
+        if it["pattern"] in ("ASSIST_SPECTATOR", "other"):
             continue
         if it["pattern"] not in seen_pats and len(picked_keys) < 4:
             seen_pats.add(it["pattern"])
@@ -220,43 +249,57 @@ def run_match_review(
             "off": it["off"],
         })
 
-    # 4. Build Half 1 & Half 2 visual contact sheets (prioritize deaths, deduplicated)
+    # 4. Build Half 1 & Half 2 visual contact sheets (prioritize high-leverage leaks)
     _p("Building Half 1 & Half 2 visual contact sheets…")
-    h1_pick = sorted([x for x in half1 if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:6]
-    h2_pick = sorted([x for x in half2 if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:6]
+    h1_pick = sorted([x for x in half1 if x["pattern"] != "ASSIST_SPECTATOR"], key=lambda x: (-x["prio"], x["ts"]))[:6]
+    h2_pick = sorted([x for x in half2 if x["pattern"] != "ASSIST_SPECTATOR"], key=lambda x: (-x["prio"], x["ts"]))[:6]
     s1 = _build_half_sheet(h1_pick, mdir / "half1_sheet.jpg", f"{h1_name} — Key Moments ({len(half1)} clips)")
     s2 = _build_half_sheet(h2_pick, mdir / "half2_sheet.jpg", f"{h2_name} — Key Moments ({len(half2)} clips)")
     sheets = [p for p in (s1, s2) if p is not None]
 
-    # 5. Build compact CV match summary
-    real_items = [x for x in items if x["pattern"] != "assist_spectator"]
+    # 5. Build compact CV match summary + vertical crosshair drift split + SQLite player_history
+    real_items = [x for x in items if x["pattern"] != "ASSIST_SPECTATOR"]
     deaths_cv = [x for x in real_items if x["kind"] == "death"]
     kills_cv = [x for x in real_items if x["kind"] == "kill"]
     move_err_n = sum(1 for x in real_items if x["move_err"])
     cf_n = sum(1 for x in real_items if x["crossfire"])
+    traded_n = sum(1 for x in deaths_cv if ((x.get("telemetry") or {}).get("trade_check") or {}).get("was_traded"))
+    v_h1 = [x["vert_drift"] for x in half1 if x.get("vert_drift") is not None]
+    v_h2 = [x["vert_drift"] for x in half2 if x.get("vert_drift") is not None]
     cv_summary = {
         "total_clips": len(items),
         "real_fights_clipped": len(real_items),
         "kills_clipped": len(kills_cv),
         "deaths_clipped": len(deaths_cv),
+        "traded_deaths_cv": traded_n,
         "move_error_pct": round(100.0 * move_err_n / max(1, len(real_items)), 1),
         "crossfire_pct": round(100.0 * cf_n / max(1, len(real_items)), 1),
+        "vert_crosshair_drift_h1_vs_h2_deg": [
+            round(sum(v_h1) / len(v_h1), 2) if v_h1 else None,
+            round(sum(v_h2) / len(v_h2), 2) if v_h2 else None,
+        ],
         "pattern_counts": dict(sorted(pat_counts.items(), key=lambda kv: -kv[1])),
         "half1": {"label": h1_name, "clips": len(half1), "deaths": sum(1 for x in half1 if x["kind"] == "death"), "move_err": sum(1 for x in half1 if x["move_err"])},
         "half2": {"label": h2_name, "clips": len(half2), "deaths": sum(1 for x in half2 if x["kind"] == "death"), "move_err": sum(1 for x in half2 if x["move_err"])},
     }
+    player_history = memory_db.get_player_history(current_match_id=match_id, current_tag_counts=dict(pat_counts), last_n_matches=5)
 
     # 6. ONE Gemini call for the entire match!
     _p(f"Coaching full match ({backend} · {agy_model})…")
     files_txt = "\n".join(str(p.resolve()) for p in sheets)
-    prompt = f"""You are an Immortal/Radiant Valorant Head Coach delivering a FULL-MATCH VOD review for {ign} ({rank}).
+    tags_list = ", ".join(TAXONOMY_V2)
+    prompt = f"""You are a Radiant-grade Valorant Head Coach delivering a FULL-MATCH VOD review for {ign} ({rank}).
 You are given:
-1. Two visual contact sheets (Half 1 and Half 2) showing the highest-impact moments of the match, each tile with a 1.5x minimap inset and CV tags.
-2. Exact Riot round-by-round breakdown (Attack vs Defense, First Bloods/Deaths, Untraded Death %, Nemesis) if available.
-3. Full-match CV sweep summary across all {len(items)} clips.
+1. Two visual contact sheets (Half 1 and Half 2) with strictly pre-death frames, 1.5x minimap insets, alive counts (XvY), and Death Taxonomy v2 tags.
+2. Exact Riot round-by-round breakdown (Attack vs Defense, FB/FD, Untraded %, Nemesis) if available.
+3. Full-match CV telemetry summary (including Half 1 vs Half 2 vertical crosshair drift and traded-death count).
+4. Cross-match `player_history` (rolling 5-match top leaks + last match's `active_focus_rule`).
 
 Read the contact sheet images:
 {files_txt}
+
+CROSS-MATCH PLAYER HISTORY (SQLite):
+{json.dumps(player_history, indent=1)}
 
 RIOT MATCH DATA:
 {json.dumps(riot_match, indent=1) if riot_match else "Not synced"}
@@ -264,29 +307,48 @@ RIOT MATCH DATA:
 FULL-MATCH CV SUMMARY:
 {json.dumps(cv_summary, indent=1)}
 
-Write a sharp, spoken-friendly Full-Match Coach Report (under 240 words, no raw degree decimals):
+Write a sharp, spoken-friendly Full-Match Coach Report (under 260 words, no raw degree decimals; NEVER criticize `GOOD_TRADED_ENTRY` deaths):
+### Focus Rule Scorecard
+(If `active_focus_rule` exists, grade today's count vs last match in 1-2 crisp sentences. If none yet, state the #1 rolling habit to fix first.)
+
 ### Match Story (Attack vs Defense)
-(2-3 sentences comparing Half 1 vs Half 2, turning points, and impact)
+(2-3 sentences comparing Half 1 vs Half 2, man-advantage discipline, and vertical crosshair drift if it dropped in Half 2)
 
 ### Top 3 Match-Losing Leaks
-(3 concrete bullets referencing BOTH the round/CV stats AND what you visually see on the Half 1 / Half 2 sheets — group repeating mistakes instead of listing every death)
+(3 concrete bullets referencing BOTH the Death Taxonomy v2 counts AND what you visually see on the Half 1 / Half 2 sheets)
 
 ### What Worked
-(2 short bullets)
+(2 short bullets — praise `GOOD_TRADED_ENTRY` spacing or strong highlights)
 
 ### Next Match Game Plan
-(1 concrete if/then rule to apply next game + 1 quick 5-min warm-up drill)"""
+(1 concrete if/then rule to apply next game + 1 quick 5-min warm-up drill)
+
+At the very end, append ONLY this compact JSON block so the app tracks your new Focus Rule in SQLite (pick `focus_tag` from [{tags_list}]):
+```json
+{{"next_focus_rule":"One concrete if/then rule for the next match","focus_tag":"EXACT_TAG_NAME"}}
+```"""
 
     if backend in ("gemini", "both"):
-        report_txt, meta = _agy(prompt, model=agy_model)
+        raw_txt, meta = _agy(prompt, model=agy_model)
     else:
-        report_txt, meta = _ollama(LOCAL_TEXT, f"{prompt}\n/no_think")
+        raw_txt, meta = _ollama(LOCAL_TEXT, f"{prompt}\n/no_think")
+
+    report_txt, next_rule, focus_tag = _strip_focus_json(raw_txt)
+    memory_db.upsert_match_record(
+        match_id=match_id,
+        riot_match=riot_match,
+        rank=rank,
+        focus_rule=next_rule,
+        focus_tag=focus_tag,
+    )
 
     meta["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     result = {
         "match_id": match_id,
         "riot_match": riot_match,
         "cv_summary": cv_summary,
+        "player_history": player_history,
+        "next_focus_rule": {"rule": next_rule, "tag": focus_tag} if next_rule else None,
         "key_moments": key_moments,
         "sheets": [p.name for p in sheets],
         "report": report_txt,
@@ -332,20 +394,24 @@ def run_coach_theater(
     if not ordered:
         raise RuntimeError("No clips found for this match.")
 
-    # 1. Reuse cached timelines (or run fast CV sweep for any missing clips)
+    # 1. Reuse cached v2 timelines (or run fast CV sweep for any missing/legacy clips)
     items = []
     by_name: dict[str, dict] = {}
     cached_n = 0
     for idx, cp in enumerate(ordered, 1):
         o = out_dir_for(cp)
         tlp = o / "timeline.json"
+        tl = None
         if tlp.exists():
-            tl = json.loads(tlp.read_text())
-            cached_n += 1
-        else:
+            cand_tl = json.loads(tlp.read_text())
+            e0_c = (cand_tl.get("engagements") or [{}])[0]
+            if "telemetry" in e0_c and "taxonomy" in e0_c:
+                tl = cand_tl
+                cached_n += 1
+        if tl is None:
             _p(f"🎞 CV sweep {idx}/{len(ordered)}: {cp.name.replace('VALORANT ', '')}")
             tl = analyze(str(cp), overlay=False, color=color)
-        pat, prio = _pattern_of(tl)
+        pat, prio, tax = _pattern_of(tl)
         e0 = (tl.get("engagements") or [{}])[0]
         kfs = tl.get("keyframes") or []
         it = {
@@ -356,6 +422,8 @@ def run_coach_theater(
             "tl": tl,
             "pattern": pat,
             "prio": prio,
+            "taxonomy": tax,
+            "telemetry": e0.get("telemetry") or {},
             "kind": e0.get("kind", "unknown"),
             "t_event": e0.get("t_event"),
             "move_err": bool(e0.get("moved_while_shooting")),
@@ -363,7 +431,9 @@ def run_coach_theater(
             "off": e0.get("crosshair_offset_deg_at_first_seen"),
             "prefight_strip": next((k for k in kfs if "prefight_strip" in k), None),
             "first_seen_kf": next((k for k in kfs if "first_seen" in k), None),
+            "pre_death_kf": next((k for k in kfs if "pre_death" in k), None),
             "event_kf": next((k for k in kfs if k.endswith("_event.jpg")), None),
+            "miniclip": None,
         }
         items.append(it)
         by_name[cp.name] = it
@@ -385,46 +455,77 @@ def run_coach_theater(
         half1, half2 = items[:cut], items[cut:]
 
     if cached_n:
-        _p(f"✓ Loaded {cached_n}/{len(ordered)} cached clip timelines")
+        _p(f"✓ Loaded {cached_n}/{len(ordered)} cached v2 clip timelines")
+
+    # Log clips into SQLite cross-match memory & compute tag counts
+    pat_counts: dict[str, int] = defaultdict(int)
+    for it in items:
+        pat_counts[it["pattern"]] += 1
+        sd = "attack" if ("Attack" in (h1_name if it in half1 else h2_name)) else ("defense" if ("Defense" in (h1_name if it in half1 else h2_name)) else None)
+        memory_db.upsert_clip_event(it["tl"], match_id=match_id, riot_match=riot_match, side=sd)
+
+    player_history = memory_db.get_player_history(current_match_id=match_id, current_tag_counts=dict(pat_counts), last_n_matches=5)
+
+    # Cut lightweight 6s mini-clips ONLY for the top 2 highest-leverage/high-motion deaths
+    mc_cands = [
+        x for x in sorted(items, key=lambda x: (-x["prio"], x["ts"]))
+        if (x.get("taxonomy") or {}).get("needs_miniclip") and x.get("t_event") is not None
+    ][:2]
+    for mc_idx, it in enumerate(mc_cands, 1):
+        mc_path = out_dir_for(it["path"]) / "e0_miniclip.mp4"
+        if not mc_path.exists():
+            _p(f"🎬 Cutting 6s mini-clip {mc_idx}/{len(mc_cands)} ({it['pattern']})…")
+            try:
+                ffutil.cut_mini_clip(it["path"], max(0.0, float(it["t_event"]) - 4.0), 6.0, mc_path)
+            except Exception:
+                mc_path = None
+        if mc_path and mc_path.exists():
+            it["miniclip"] = str(mc_path.resolve())
+
     s1_p, s2_p = mdir / "half1_sheet.jpg", mdir / "half2_sheet.jpg"
-    if not s1_p.exists():
-        _p(f"🖼 Building {h1_name} visual contact sheet…")
-        _build_half_sheet(sorted([x for x in half1 if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:6], s1_p, h1_name)
-    if not s2_p.exists():
-        _p(f"🖼 Building {h2_name} visual contact sheet…")
-        _build_half_sheet(sorted([x for x in half2 if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:6], s2_p, h2_name)
+    _p(f"🖼 Building {h1_name} & {h2_name} visual contact sheets…")
+    _build_half_sheet(sorted([x for x in half1 if x["pattern"] != "ASSIST_SPECTATOR"], key=lambda x: (-x["prio"], x["ts"]))[:6], s1_p, h1_name)
+    _build_half_sheet(sorted([x for x in half2 if x["pattern"] != "ASSIST_SPECTATOR"], key=lambda x: (-x["prio"], x["ts"]))[:6], s2_p, h2_name)
     sheets = [p for p in (s1_p, s2_p) if p.exists()]
 
-    # Build compact manifest of up to 30 non-spectator clips so Gemini sees the whole match
-    cands = sorted([x for x in items if x["pattern"] != "assist_spectator"], key=lambda x: (-x["prio"], x["ts"]))[:30]
+    # Build compact manifest of up to 30 non-spectator clips with 3-window telemetry + Taxonomy v2
+    cands = sorted([x for x in items if x["pattern"] != "ASSIST_SPECTATOR"], key=lambda x: (-x["prio"], x["ts"]))[:30]
     manifest = [
         {
             "clip": x["clip"],
             "time": x["time"],
             "half": h1_name if x in half1 else h2_name,
             "kind": x["kind"],
-            "pattern": x["pattern"],
-            "move_err": x["move_err"],
-            "crossfire": x["crossfire"],
+            "primary_tag": x["pattern"],
+            "all_tags": (x.get("taxonomy") or {}).get("all_tags") or [],
+            "leverage_score": x["prio"],
+            "coaching_hint": (x.get("taxonomy") or {}).get("coaching_hint") or "",
+            "telemetry": x.get("telemetry") or {},
             "off_deg": x["off"],
             "frames": {k: str(Path(v).resolve()) for k, v in (
                 ("prefight_strip", x["prefight_strip"]),
-                ("first_seen", x["first_seen_kf"]),
+                ("pre_death", x["pre_death_kf"] or x["first_seen_kf"]),
                 ("event", x["event_kf"]),
             ) if v and Path(v).exists()},
+            **({"miniclip_6s": x["miniclip"]} if x.get("miniclip") else {}),
         }
         for x in cands
     ]
 
-    # 3. Agentic Gemini VOD Coach Pass (can call read_file to zoom into chosen clips!)
+    # 3. Agentic Gemini VOD Coach Pass (can zoom into keyframes OR 6s mini-clips!)
     _p(f"Agentic Coach inspecting sheets & zooming into key moments ({agy_model})…")
     sheets_txt = "\n".join(str(p.resolve()) for p in sheets)
-    prompt = f"""You are an Immortal/Radiant Valorant VOD Coach recording a synchronized, spoken coaching session for {ign} ({rank}).
+    tags_list = ", ".join(TAXONOMY_V2)
+    prompt = f"""You are a Radiant-grade Valorant VOD Coach recording a synchronized, spoken coaching session for {ign} ({rank}).
 Step 1: Read the two overview sheets first:
 {sheets_txt}
 
-Step 2: Pick between **3 and 12** MOST TEACHABLE, DISTINCT clips from the manifest below depending on how much actually happened in this match (a short stomp may only need 3-5 chapters; a full 24-round or overtime match with many distinct mistakes/plays can have 8-12 chapters). Do NOT pick repetitive copies of the same mistake — pick 1 representative per distinct leak (mention if it repeated), plus 1-2 strong highlights/kills if present.
-Step 3: ZOOM IN! Use your file-reading tool on the `prefight_strip` and `event` frames of ONLY the clips you chose so you see the exact minimap spacing, utility in hand, cover, HP, and combat report before writing your coaching.
+Step 2: Pick between **3 and 12** MOST TEACHABLE, DISTINCT clips from the manifest below (sorted by `leverage_score` — prioritize high-leverage throws like `THROWING_MAN_ADVANTAGE`, `POST_PLANT_OVERPEEK`, `EQUIP_ANIM_DEATH`, `MOVE_ERROR_FIRST_BULLET`). NEVER criticize `GOOD_TRADED_ENTRY` deaths (praise spacing if shown). Pick 1 representative per repeating leak + 1-2 strong highlights.
+Step 3: ZOOM IN! Use your file-reading tool on `prefight_strip` and `pre_death`/`event` of ONLY your chosen clips. For the 1-2 most complex or high-motion deaths that include a `miniclip_6s` `.mp4` path, you may read the 6-second video clip directly to inspect exact peek/equip/movement timing.
+Step 4: Open your `intro` with a **Focus Rule Scorecard** if `player_history.active_focus_rule` is present (grading today's count vs last match).
+
+CROSS-MATCH PLAYER HISTORY (SQLite rolling 5 matches):
+{json.dumps(player_history, indent=1)}
 
 RIOT MATCH DATA:
 {json.dumps(riot_match, indent=1) if riot_match else "Not synced"}
@@ -436,22 +537,24 @@ Return ONLY a single ```json``` block with this exact schema (keep every `narrat
 ```json
 {{
   "intro": {{
-    "title": "Match Overview",
-    "narration": "2-3 spoken sentences summarizing Attack vs Defense, impact, and the main theme of this VOD."
+    "title": "Focus Rule Scorecard & Match Overview",
+    "narration": "2-3 spoken sentences: open with Focus Rule Scorecard if an active_focus_rule exists, then summarize Attack vs Defense and the main theme."
   }},
   "chapters": [
     {{
       "clip": "EXACT filename from manifest",
       "title": "Short 4-6 word chapter title",
       "half": "Defense or Attack",
-      "tag": "e.g. dying_with_utility_out | moving_while_shooting | peeking_into_multiple_enemies | bad_crosshair_placement | good_play",
-      "narration": "2-3 natural spoken sentences explaining what happened on screen, referencing minimap/cover/util/teammates, and how to play it better.",
+      "tag": "EXACT tag from [{tags_list}]",
+      "narration": "2-3 natural spoken sentences explaining what happened using the deterministic telemetry (alive count, minimap spacing, weapon/equip state, trade status) and how to play it better.",
       "fix": "One crisp takeaway line."
     }}
   ],
   "outro": {{
     "title": "Next Match Game Plan",
-    "narration": "2-3 spoken sentences with ONE concrete if/then rule for the next 5 games and one 5-minute warm-up drill."
+    "narration": "2-3 spoken sentences with ONE concrete if/then rule for the next 5 games and one 5-minute warm-up drill.",
+    "next_focus_rule": "One concise if/then rule to track in the next match",
+    "focus_tag": "EXACT tag from [{tags_list}]"
   }}
 }}
 ```"""
@@ -489,13 +592,27 @@ Return ONLY a single ```json``` block with this exact schema (keep every `narrat
         for old in tts_dir.glob("*.mp3"):
             old.unlink(missing_ok=True)
 
+    outro = script.get("outro") or {"title": "Next Match Game Plan", "narration": ""}
+    next_rule = (outro.get("next_focus_rule") or "").strip() or None
+    focus_tag = (outro.get("focus_tag") or "").strip() or None
+    if focus_tag and focus_tag not in TAXONOMY_V2:
+        focus_tag = None
+    memory_db.upsert_match_record(
+        match_id=match_id,
+        riot_match=riot_match,
+        rank=rank,
+        focus_rule=next_rule,
+        focus_tag=focus_tag,
+    )
+
     meta["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     theater = {
         "match_id": match_id,
         "riot_match": riot_match,
+        "player_history": player_history,
         "intro": script.get("intro") or {"title": "Match Overview", "narration": ""},
         "chapters": chapters_out,
-        "outro": script.get("outro") or {"title": "Next Match Game Plan", "narration": ""},
+        "outro": outro,
         "meta": meta,
     }
     (mdir / "theater.json").write_text(json.dumps(theater, indent=1), encoding="utf-8")

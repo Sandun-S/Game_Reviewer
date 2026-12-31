@@ -176,7 +176,57 @@
         600,
         12
       ]
+    },
+    "ability_bar": {
+      "x": 0.39,
+      "y": 0.905,
+      "w": 0.22,
+      "h": 0.075,
+      "_px": [
+        499,
+        652,
+        282,
+        54
+      ]
+    },
+    "spike_planted": {
+      "x": 0.475,
+      "y": 0.022,
+      "w": 0.05,
+      "h": 0.05,
+      "_px": [
+        608,
+        16,
+        64,
+        36
+      ]
+    },
+    "slot_primary": {
+      "x": 0.89,
+      "y": 0.59,
+      "w": 0.095,
+      "h": 0.068
+    },
+    "slot_secondary": {
+      "x": 0.89,
+      "y": 0.675,
+      "w": 0.095,
+      "h": 0.068
+    },
+    "slot_knife": {
+      "x": 0.89,
+      "y": 0.76,
+      "w": 0.095,
+      "h": 0.068
     }
+  },
+  "top_bar_portraits": {
+    "_comment": "5 ally portraits (left of score) and 5 enemy portraits (right of score), fractional coords.",
+    "y0": 0.024,
+    "y1": 0.066,
+    "slot_w": 0.024,
+    "ally_xs": [0.2328, 0.2670, 0.3012, 0.3354, 0.3696],
+    "enemy_xs": [0.6109, 0.6451, 0.6793, 0.7135, 0.7477]
   },
   "killfeed_rows": {
     "_comment": "Rows are right-aligned; new rows stack downward.",

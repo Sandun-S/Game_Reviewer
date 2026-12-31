@@ -488,7 +488,37 @@ def run_coach_theater(
     _build_half_sheet(sorted([x for x in half2 if x["pattern"] != "ASSIST_SPECTATOR"], key=lambda x: (-x["prio"], x["ts"]))[:6], s2_p, h2_name)
     sheets = [p for p in (s1_p, s2_p) if p.exists()]
 
-    # Build compact manifest of up to 30 non-spectator clips with 3-window telemetry + Taxonomy v2
+    # Build compact manifest of up to 30 non-spectator clips with flattened 3-window telemetry + Taxonomy v2
+    def _compact_tel(tel: dict) -> dict:
+        m = tel.get("macro_setup") or {}
+        u = tel.get("micro_exec") or {}
+        tr = tel.get("trade_check") or {}
+        mm = m.get("minimap") or {}
+        out: dict = {}
+        if m.get("allies_alive") is not None:
+            out["xvy"] = f"{m['allies_alive']}v{m['enemies_alive']}"
+        if m.get("spike_planted"):
+            out["spike"] = True
+        if mm.get("nearest_teammate_norm") is not None:
+            out["tm_dist"] = mm["nearest_teammate_norm"]
+        if mm.get("tradeable") is not None:
+            out["tradeable"] = mm["tradeable"]
+        if u.get("weapon_at_t0") and u["weapon_at_t0"] != "gun":
+            out["weapon"] = u["weapon_at_t0"]
+        if u.get("equip_transition_s") is not None:
+            out["equip_dt"] = u["equip_transition_s"]
+        if u.get("move_error_first_bullet"):
+            out["move_1st"] = True
+        if u.get("is_flashed_at_death"):
+            out["flashed_s"] = u.get("flash_duration_s")
+        if u.get("low_hp"):
+            out["low_hp"] = True
+        if u.get("reload_detected"):
+            out["reload"] = True
+        if tr.get("was_traded") is not None:
+            out["traded"] = tr["was_traded"]
+        return out
+
     cands = sorted([x for x in items if x["pattern"] != "ASSIST_SPECTATOR"], key=lambda x: (-x["prio"], x["ts"]))[:30]
     manifest = [
         {
@@ -498,12 +528,11 @@ def run_coach_theater(
             "kind": x["kind"],
             "primary_tag": x["pattern"],
             "all_tags": (x.get("taxonomy") or {}).get("all_tags") or [],
-            "leverage_score": x["prio"],
-            "coaching_hint": (x.get("taxonomy") or {}).get("coaching_hint") or "",
-            "telemetry": x.get("telemetry") or {},
-            "off_deg": x["off"],
+            "lev": x["prio"],
+            "tel": _compact_tel(x.get("telemetry") or {}),
+            "off": x["off"],
             "frames": {k: str(Path(v).resolve()) for k, v in (
-                ("prefight_strip", x["prefight_strip"]),
+                ("strip", x["prefight_strip"]),
                 ("pre_death", x["pre_death_kf"] or x["first_seen_kf"]),
                 ("event", x["event_kf"]),
             ) if v and Path(v).exists()},
@@ -520,18 +549,18 @@ def run_coach_theater(
 Step 1: Read the two overview sheets first:
 {sheets_txt}
 
-Step 2: Pick between **3 and 12** MOST TEACHABLE, DISTINCT clips from the manifest below (sorted by `leverage_score` — prioritize high-leverage throws like `THROWING_MAN_ADVANTAGE`, `POST_PLANT_OVERPEEK`, `EQUIP_ANIM_DEATH`, `MOVE_ERROR_FIRST_BULLET`). NEVER criticize `GOOD_TRADED_ENTRY` deaths (praise spacing if shown). Pick 1 representative per repeating leak + 1-2 strong highlights.
-Step 3: ZOOM IN! Use your file-reading tool on `prefight_strip` and `pre_death`/`event` of ONLY your chosen clips. For the 1-2 most complex or high-motion deaths that include a `miniclip_6s` `.mp4` path, you may read the 6-second video clip directly to inspect exact peek/equip/movement timing.
+Step 2: Pick between **3 and 12** MOST TEACHABLE, DISTINCT clips from the manifest below (sorted by `lev` leverage score — prioritize high-leverage throws like `THROWING_MAN_ADVANTAGE`, `POST_PLANT_OVERPEEK`, `EQUIP_ANIM_DEATH`, `MOVE_ERROR_FIRST_BULLET`). NEVER criticize `GOOD_TRADED_ENTRY` deaths (praise spacing if shown). Pick 1 representative per repeating leak + 1-2 strong highlights.
+Step 3: ZOOM IN! Use your file-reading tool on `strip` and `pre_death`/`event` of ONLY your chosen clips. For the 1-2 most complex or high-motion deaths that include a `miniclip_6s` `.mp4` path, you may read the 6-second video clip directly to inspect exact peek/equip/movement timing.
 Step 4: Open your `intro` with a **Focus Rule Scorecard** if `player_history.active_focus_rule` is present (grading today's count vs last match).
 
 CROSS-MATCH PLAYER HISTORY (SQLite rolling 5 matches):
-{json.dumps(player_history, indent=1)}
+{json.dumps(player_history, separators=(",", ":"))}
 
 RIOT MATCH DATA:
-{json.dumps(riot_match, indent=1) if riot_match else "Not synced"}
+{json.dumps(riot_match, separators=(",", ":")) if riot_match else "Not synced"}
 
 CLIP MANIFEST (pick 3-12 exact `clip` filenames from here):
-{json.dumps(manifest, indent=1)}
+{json.dumps(manifest, separators=(",", ":"))}
 
 Return ONLY a single ```json``` block with this exact schema (keep every `narration` natural, punchy, spoken-friendly for TTS — 2-3 sentences max per chapter, NO raw degree decimals):
 ```json

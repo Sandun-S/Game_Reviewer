@@ -13,11 +13,13 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import requests
 
 from . import memory_db
+from .config import OUT_DIR
 from .taxonomy import TAXONOMY_V2
 
 OLLAMA = "http://localhost:11434/api/generate"
@@ -131,84 +133,107 @@ def _agy(prompt: str, model: str = AGY_MODEL, timeout: int = 300, on_event=None)
     exe = shutil.which("agy")
     if not exe:
         raise RuntimeError("agy CLI not on PATH")
-    if on_event is None:
-        out = subprocess.run(
-            [exe, "-p", prompt, "--model", model, "--mode", "plan", "--output-format", "json", "--print-timeout", f"{timeout}s"],
-            capture_output=True, text=True, encoding="utf-8", timeout=timeout + 30,
-        )
-        if out.returncode != 0:
-            raise RuntimeError(out.stderr[-2000:] or out.stdout[-2000:])
-        raw = out.stdout.strip()
-        try:
-            jstart = raw.rfind("{")
-            d = json.loads(raw[jstart:] if jstart != -1 and not raw.startswith("{") else raw)
-            u = d.get("usage") or {}
-            meta = {
-                "model": model,
-                "input_tokens": int(u.get("input_tokens") or 0),
-                "output_tokens": int(u.get("output_tokens") or 0),
-                "thinking_tokens": int(u.get("thinking_tokens") or 0),
-                "cache_read_tokens": int(u.get("cache_read_tokens") or 0),
-                "total_tokens": int(u.get("total_tokens") or 0),
-                "duration_s": round(float(d.get("duration_seconds") or 0), 1),
-            }
-            return (d.get("response") or "").strip(), meta
-        except Exception:
-            return raw, {"model": model}
 
-    # Streaming mode: emit live tool-use events (e.g., which keyframe Gemini is zooming into!)
-    proc = subprocess.Popen(
-        [exe, "-p", prompt, "--model", model, "--mode", "plan", "--output-format", "stream-json", "--print-timeout", f"{timeout}s"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1,
-    )
-    final_res = None
-    wrote_notice = False
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            ev = json.loads(line)
-        except Exception:
-            continue
-        et = ev.get("event")
-        if et == "step_update":
-            su = ev.get("step_update") or {}
-            if su.get("step_type") == "tool" and su.get("state") == "ACTIVE":
-                tname = su.get("tool_name") or ""
-                params = (su.get("tool_info") or {}).get("parameters") or {}
-                fpath = params.get("Path") or params.get("AbsolutePath") or ""
-                if fpath and tname in ("read_file", "view_file"):
-                    p = Path(fpath)
-                    # Show concise clip/frame label (e.g. "half1_sheet.jpg" or "13-19-24-762_0 / e0_prefight_strip.jpg")
-                    label = p.name
-                    if p.parent.name == "keyframes" and p.parent.parent.name:
-                        clip_short = p.parent.parent.name.replace("VALORANT_", "")[-18:]
-                        label = f"{clip_short} → {p.name}"
-                    on_event(f"🔍 Gemini zooming into {label}")
-            elif su.get("step_type") == "agent_response" and su.get("state") == "ACTIVE" and su.get("text_delta") and not wrote_notice:
-                wrote_notice = True
-                on_event("✍️ Gemini writing synced chapter script…")
-        elif et == "result":
-            final_res = ev.get("result") or {}
-    stderr_txt = proc.stderr.read() if proc.stderr else ""
-    rc = proc.wait(timeout=timeout + 30)
-    if rc != 0:
-        raise RuntimeError((stderr_txt or "")[-2000:] or f"agy exited with code {rc}")
-    if not final_res:
-        raise RuntimeError("agy stream ended without a result event")
-    u = final_res.get("usage") or {}
-    meta = {
-        "model": model,
-        "input_tokens": int(u.get("input_tokens") or 0),
-        "output_tokens": int(u.get("output_tokens") or 0),
-        "thinking_tokens": int(u.get("thinking_tokens") or 0),
-        "cache_read_tokens": int(u.get("cache_read_tokens") or 0),
-        "total_tokens": int(u.get("total_tokens") or 0),
-        "duration_s": round(float(final_res.get("duration_seconds") or 0), 1),
-    }
-    return (final_res.get("response") or "").strip(), meta
+    # Windows CreateProcess has a 32,767-char command-line limit (WinError 206).
+    # If the prompt is large, spill it to a temp file and let agy read it.
+    tmp_prompt_file: Path | None = None
+    cli_prompt = prompt
+    if len(prompt) > 12000:
+        tmp_dir = OUT_DIR / "_tmp_prompts"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        fd, pstr = tempfile.mkstemp(prefix="prompt_", suffix=".md", dir=str(tmp_dir))
+        tmp_prompt_file = Path(pstr)
+        with open(fd, "w", encoding="utf-8") as fh:
+            fh.write(prompt)
+        cli_prompt = (
+            f"Read and follow every instruction in this prompt file exactly (do not skip any step or output format): "
+            f"{tmp_prompt_file.resolve()}"
+        )
+
+    try:
+        if on_event is None:
+            out = subprocess.run(
+                [exe, "-p", cli_prompt, "--model", model, "--mode", "plan", "--output-format", "json", "--print-timeout", f"{timeout}s"],
+                capture_output=True, text=True, encoding="utf-8", timeout=timeout + 30,
+            )
+            if out.returncode != 0:
+                raise RuntimeError(out.stderr[-2000:] or out.stdout[-2000:])
+            raw = out.stdout.strip()
+            try:
+                jstart = raw.rfind("{")
+                d = json.loads(raw[jstart:] if jstart != -1 and not raw.startswith("{") else raw)
+                u = d.get("usage") or {}
+                meta = {
+                    "model": model,
+                    "input_tokens": int(u.get("input_tokens") or 0),
+                    "output_tokens": int(u.get("output_tokens") or 0),
+                    "thinking_tokens": int(u.get("thinking_tokens") or 0),
+                    "cache_read_tokens": int(u.get("cache_read_tokens") or 0),
+                    "total_tokens": int(u.get("total_tokens") or 0),
+                    "duration_s": round(float(d.get("duration_seconds") or 0), 1),
+                }
+                return (d.get("response") or "").strip(), meta
+            except Exception:
+                return raw, {"model": model}
+
+        # Streaming mode: emit live tool-use events (e.g., which keyframe Gemini is zooming into!)
+        proc = subprocess.Popen(
+            [exe, "-p", cli_prompt, "--model", model, "--mode", "plan", "--output-format", "stream-json", "--print-timeout", f"{timeout}s"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1,
+        )
+        final_res = None
+        wrote_notice = False
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            et = ev.get("event")
+            if et == "step_update":
+                su = ev.get("step_update") or {}
+                if su.get("step_type") == "tool" and su.get("state") == "ACTIVE":
+                    tname = su.get("tool_name") or ""
+                    params = (su.get("tool_info") or {}).get("parameters") or {}
+                    fpath = params.get("Path") or params.get("AbsolutePath") or ""
+                    if fpath and tname in ("read_file", "view_file"):
+                        p = Path(fpath)
+                        if tmp_prompt_file and p.name == tmp_prompt_file.name:
+                            continue
+                        # Show concise clip/frame label (e.g. "half1_sheet.jpg" or "13-19-24-762_0 / e0_prefight_strip.jpg")
+                        label = p.name
+                        if p.parent.name == "keyframes" and p.parent.parent.name:
+                            clip_short = p.parent.parent.name.replace("VALORANT_", "")[-18:]
+                            label = f"{clip_short} → {p.name}"
+                        on_event(f"🔍 Gemini zooming into {label}")
+                elif su.get("step_type") == "agent_response" and su.get("state") == "ACTIVE" and su.get("text_delta") and not wrote_notice:
+                    wrote_notice = True
+                    on_event("✍️ Gemini writing synced chapter script…")
+            elif et == "result":
+                final_res = ev.get("result") or {}
+        stderr_txt = proc.stderr.read() if proc.stderr else ""
+        rc = proc.wait(timeout=timeout + 30)
+        if rc != 0:
+            raise RuntimeError((stderr_txt or "")[-2000:] or f"agy exited with code {rc}")
+        if not final_res:
+            raise RuntimeError("agy stream ended without a result event")
+        u = final_res.get("usage") or {}
+        meta = {
+            "model": model,
+            "input_tokens": int(u.get("input_tokens") or 0),
+            "output_tokens": int(u.get("output_tokens") or 0),
+            "thinking_tokens": int(u.get("thinking_tokens") or 0),
+            "cache_read_tokens": int(u.get("cache_read_tokens") or 0),
+            "total_tokens": int(u.get("total_tokens") or 0),
+            "duration_s": round(float(final_res.get("duration_seconds") or 0), 1),
+        }
+        return (final_res.get("response") or "").strip(), meta
+    finally:
+        if tmp_prompt_file is not None:
+            tmp_prompt_file.unlink(missing_ok=True)
 
 
 def describe_scene_local(frames: list[Path]) -> tuple[str, dict]:
